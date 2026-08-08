@@ -26,15 +26,45 @@ class FindingsObject:
     embedding: list[float] | None = None
 
 
+@dataclass
+class DraftStageResult:
+    """Draft Detector (post-launch): the non-LLM half of one agent's
+    analyze() for one context — everything that's deterministic (static
+    tools) or at worst network-but-free (Security's NVD lookup), split out
+    so it can run while a PR is still a GitHub draft, without ever calling
+    the LLM. See app/services/draft_cache.py and each agent's
+    run_draft_stage()/run_llm_stage() for how the two halves reconnect.
+    """
+
+    # What a draft-mode author sees immediately — exactly what analyze()
+    # would return right now if the LLM stage were skipped for good,
+    # per-agent (some agents include static findings in their final output,
+    # some don't — see each agent's run_draft_stage() docstring).
+    findings: list[FindingsObject]
+    # Whether analyze() would go on to call the LLM at all — mirrors each
+    # agent's own static-first-filter check. False means there is nothing
+    # to cache for a later LLM pass; `llm_payload` is None in that case.
+    llm_needed: bool
+    # Everything run_llm_stage() needs to reproduce analyze()'s LLM-calling
+    # half exactly, with nothing recomputed — a JSON-serializable dict (see
+    # each agent's run_draft_stage()) so it can round-trip through Redis.
+    llm_payload: dict | None = None
+
+
 class BaseAgent(ABC):
     agent_name: str
     category: str
 
     @abstractmethod
-    async def analyze(self, context: dict) -> list[FindingsObject]:
+    async def analyze(self, context: dict, change_intent: str | None = None) -> list[FindingsObject]:
         """context is the dict produced by ContextAssembler.assemble_context:
         file_path, patch_text, changed_lines, surrounding_context,
         surrounding_context_start_line, ast_annotations.
+
+        change_intent (Context Oracle, post-launch) is the PR-wide "change
+        intent" string extracted once per review from the PR's title/
+        description (app/agents/context_oracle.py), or None for a PR with
+        no useful title/description — see prompts.py's apply_change_intent().
         """
         ...
 

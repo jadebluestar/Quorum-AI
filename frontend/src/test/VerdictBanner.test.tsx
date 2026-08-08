@@ -38,6 +38,9 @@ function makeConflict(overrides: Partial<Conflict> = {}): Conflict {
     escalate_to_human: false,
     combined_suggestion: null,
     debate_log: null,
+    human_override_choice: null,
+    human_override_patch: null,
+    resolved_by_human_at: null,
     ...overrides,
   };
 }

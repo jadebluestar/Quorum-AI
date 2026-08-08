@@ -23,6 +23,7 @@ from app.services.ingestion import enqueue_review_job, ingest_pull_request, upse
 from tests.test_full_pipeline_five_prs import (
     PR_SCENARIOS,
     BugAgentStubLLM,
+    NoOpContextOracle,
     PerformanceAgentStubLLM,
     QualityAgentStubLLM,
     SecurityAgentStubLLM,
@@ -54,6 +55,7 @@ def _patch_agents(monkeypatch):
     monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", QualityAgentStubLLM)
     monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", TestCoverageAgentStubLLM)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
 
 

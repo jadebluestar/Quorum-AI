@@ -58,3 +58,5 @@ def ping() -> str:
 from app.agents import tasks as _tasks  # noqa: E402,F401
 from app.agents import signal_tasks as _signal_tasks  # noqa: E402,F401
 from app.agents import learning_tasks as _learning_tasks  # noqa: E402,F401
+from app.agents import backfill_tasks as _backfill_tasks  # noqa: E402,F401
+from app.agents import override_tasks as _override_tasks  # noqa: E402,F401

@@ -14,6 +14,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
+from app.agents.backfill_tasks import backfill_historical_merge_metrics
 from app.core.config import settings
 from app.core.github_client import GithubClient
 from app.models.models import Repository
@@ -89,6 +90,17 @@ async def register_repository(
                 extra={"full_name": full_name},
             )
             webhook_error = str(exc)
+
+    # Historical merge-metrics backfill (post-launch, best-effort): a
+    # Redis/Celery outage here shouldn't fail registration itself — the
+    # repo still works, it just starts the merge-time comparison with no
+    # pre-Quorum baseline instead of a 90-day one.
+    try:
+        backfill_historical_merge_metrics.apply_async(args=[str(repository.id)])
+    except Exception:
+        logger.warning(
+            "failed to dispatch historical merge-metrics backfill", exc_info=True, extra={"full_name": full_name}
+        )
 
     return {
         "repository": {

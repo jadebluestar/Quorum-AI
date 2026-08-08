@@ -2,6 +2,38 @@ import json
 
 from app.agents.base import FindingsObject
 
+# --- Context Oracle (post-launch): one LLM call per review, not per agent
+# or per chunk — the PR's overall intent doesn't vary per file. Its output
+# prefixes every specialist agent's system prompt via apply_change_intent()
+# below, so e.g. a deliberately removed function isn't flagged as a
+# "breaking change" when the PR's own stated intent is to remove it. ------
+
+CONTEXT_ORACLE_SYSTEM_PROMPT = """You extract a short "change intent" summarizing what a pull request is trying \
+to accomplish, from its title and description. Respond with a JSON object:
+{"change_intent": "<2-4 words, e.g. \\"Fix auth\\", \\"Refactor logging\\", \\"Remove legacy code\\", \\"Add caching \
+layer\\">"}
+If the title and description give no real signal (both empty, or too vague to summarize), respond with \
+{"change_intent": null}."""
+
+
+def build_context_oracle_user_prompt(pr_title: str | None, pr_description: str | None) -> str:
+    return f"## PR title\n{pr_title or '(none)'}\n\n## PR description\n{pr_description or '(none)'}\n"
+
+
+def apply_change_intent(system_prompt: str, change_intent: str | None) -> str:
+    """Prefixes a specialist agent's system prompt with the PR's overall
+    change intent, when the Context Oracle successfully extracted one —
+    unchanged (a no-op) when it didn't, so every agent works exactly as it
+    did before this feature on a PR with no useful title/description."""
+    if not change_intent:
+        return system_prompt
+    return (
+        f'The author\'s stated intent for this PR is: "{change_intent}". Weigh this when judging whether '
+        "something that looks like a problem is actually a deliberate, in-scope change rather than a mistake — "
+        "e.g. don't flag an intentionally removed function as a breaking change when the intent is to remove "
+        f"legacy code.\n\n{system_prompt}"
+    )
+
 BUG_AGENT_SYSTEM_PROMPT = """You are a precise code-review bug-finder. You are given a code diff, the \
 surrounding context, and static-analysis (Semgrep) findings. Only report issues you can point to a \
 specific line for. Respond with a JSON object:
@@ -148,55 +180,74 @@ def build_test_coverage_agent_user_prompt(context: dict, coverage_issues: list[d
 CONFLICT_DEFEND_SYSTEM_PROMPT = """You are simulating a code-review debate between two specialist agents whose \
 findings conflict at the same location in a PR. You are given both findings. Write each agent's opening \
 defense of its own finding — why it matters, argued from that agent's specialized perspective (e.g. a \
-security agent argues risk, a performance agent argues cost/latency). Respond with a JSON object:
-{"finding_a_defense": "...", "finding_b_defense": "..."}"""
+security agent argues risk, a performance agent argues cost/latency). Alongside each defense, propose the \
+exact code that should replace the flawed section to address that agent's own finding — not a description of \
+the change, the literal replacement lines. If the fix is adding an import, give the full import line; if it's \
+a removal, an empty string. Be precise: your counterpart will scrutinize this patch in the next turn. Respond \
+with a JSON object:
+{"finding_a_defense": "...", "finding_a_patch": "...", "finding_b_defense": "...", "finding_b_patch": "..."}"""
 
 
 def build_conflict_defend_prompt(finding_a: FindingsObject, finding_b: FindingsObject) -> str:
     return (
         f"## Finding A ({finding_a.agent_name} / {finding_a.category})\n"
-        f"{finding_a.title}: {finding_a.description}\n\n"
+        f"{finding_a.title}: {finding_a.description}\n"
+        f"Prior suggested fix (if any): {finding_a.suggested_diff or '(none proposed yet)'}\n\n"
         f"## Finding B ({finding_b.agent_name} / {finding_b.category})\n"
         f"{finding_b.title}: {finding_b.description}\n"
+        f"Prior suggested fix (if any): {finding_b.suggested_diff or '(none proposed yet)'}\n"
     )
 
 
 CONFLICT_REBUT_SYSTEM_PROMPT = """You are continuing a code-review debate between two specialist agents. You are \
-given both findings and their opening defenses. Write each side's rebuttal — addressing the *other* side's \
-argument directly (concede a valid point if there is one, or explain why it doesn't change the conclusion), \
-rather than just repeating the opening defense. Respond with a JSON object:
-{"finding_a_rebuttal": "...", "finding_b_rebuttal": "..."}"""
+given both findings, their opening defenses, and their proposed patches. Write each side's rebuttal — \
+addressing the *other* side's argument directly (concede a valid point if there is one, or explain why it \
+doesn't change the conclusion) *and* scrutinizing the *other* side's patch (does it actually resolve their own \
+concern? does it introduce a problem the rebutting agent cares about?) — rather than just repeating the \
+opening defense. You may refine your own patch if the other side's patch or rebuttal reveals a cleaner fix; \
+otherwise repeat your original patch unchanged. Respond with a JSON object:
+{"finding_a_rebuttal": "...", "finding_a_patch": "...", "finding_b_rebuttal": "...", "finding_b_patch": "..."}"""
 
 
 def build_conflict_rebut_prompt(finding_a: FindingsObject, finding_b: FindingsObject, turn1: dict) -> str:
     return (
         f"## Finding A ({finding_a.agent_name}): {finding_a.title}\n"
-        f"Defense: {turn1.get('finding_a_defense', '')}\n\n"
+        f"Defense: {turn1.get('finding_a_defense', '')}\n"
+        f"Proposed patch: {turn1.get('finding_a_patch', '')}\n\n"
         f"## Finding B ({finding_b.agent_name}): {finding_b.title}\n"
         f"Defense: {turn1.get('finding_b_defense', '')}\n"
+        f"Proposed patch: {turn1.get('finding_b_patch', '')}\n"
     )
 
 
 CONFLICT_JUDGE_SYSTEM_PROMPT = """You are an impartial judge concluding a code-review debate between two \
-specialist agents' conflicting findings. You are given both findings and the full debate (opening defenses + \
-rebuttals). Decide which finding should take priority — or whether a combined/conditional resolution fits \
-better than picking a side. If you are not confident either way, say so plainly rather than forcing a winner; \
-a low-confidence verdict is expected to be escalated to a human reviewer, not acted on automatically. Respond \
+specialist agents' conflicting findings. You are given both findings, the full debate (opening defenses + \
+rebuttals), and each side's final proposed patch. Decide which finding should take priority — or whether a \
+combined/conditional resolution fits better than picking a side. The winning argument and the winning patch \
+do not have to come from the same side: even if you side with one agent's reasoning, you may still adopt the \
+*other* side's patch (or merge both) if it is the cleaner, safer fix. If you are not confident either way, say \
+so plainly rather than forcing a winner; a low-confidence verdict is expected to be escalated to a human \
+reviewer, not acted on automatically — but still propose your best patch if one is safe to suggest, since even \
+an escalated conflict benefits from a concrete starting point for the human to review. Respond \
 with a JSON object:
 {"winning_agent": "<the exact agent_name string labeled in parentheses next to the winning finding above, \
 e.g. \\"security\\" — never a positional label like \\"A\\", \\"B\\", or \\"Finding A\\">"|null, \
 "confidence": 0.0-1.0, \
 "trade_off_summary": "<ONE concise sentence, at most 20 words: the verdict and its one-line reason, written \
 for a developer scanning a table of many of these — not a restatement of both sides' arguments>", \
-"conditions": "..."|null, "escalate_to_human": bool, "combined_suggestion": "..."|null}"""
+"conditions": "..."|null, "escalate_to_human": bool, "combined_suggestion": "<the exact code that should \
+replace the flawed section — your single best patch after weighing both sides' proposals, or null if no patch \
+is safe to suggest automatically>"|null}"""
 
 
 def build_conflict_judge_prompt(finding_a: FindingsObject, finding_b: FindingsObject, turn1: dict, turn2: dict) -> str:
     return (
         f"## Finding A ({finding_a.agent_name}): {finding_a.title}\n"
         f"Defense: {turn1.get('finding_a_defense', '')}\n"
-        f"Rebuttal: {turn2.get('finding_a_rebuttal', '')}\n\n"
+        f"Rebuttal: {turn2.get('finding_a_rebuttal', '')}\n"
+        f"Final patch: {turn2.get('finding_a_patch', turn1.get('finding_a_patch', ''))}\n\n"
         f"## Finding B ({finding_b.agent_name}): {finding_b.title}\n"
         f"Defense: {turn1.get('finding_b_defense', '')}\n"
         f"Rebuttal: {turn2.get('finding_b_rebuttal', '')}\n"
+        f"Final patch: {turn2.get('finding_b_patch', turn1.get('finding_b_patch', ''))}\n"
     )

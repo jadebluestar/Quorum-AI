@@ -59,6 +59,8 @@ export interface DebateTurn {
   [key: string]: unknown;
 }
 
+export type HumanOverrideChoice = "left" | "right" | "merged";
+
 export interface Conflict {
   id: string;
   finding_a_id: string;
@@ -70,6 +72,9 @@ export interface Conflict {
   escalate_to_human: boolean;
   combined_suggestion: string | null;
   debate_log: DebateTurn[] | null;
+  human_override_choice: HumanOverrideChoice | null;
+  human_override_patch: string | null;
+  resolved_by_human_at: string | null;
 }
 
 export interface LatencyBreakdown {
@@ -109,6 +114,12 @@ export interface AcceptancePoint {
   rate: number | null;
 }
 
+export interface MergeTimePoint {
+  date: string;
+  reviewed_avg_hours: number | null;
+  not_reviewed_avg_hours: number | null;
+}
+
 export interface SeverityCount {
   severity: Severity;
   count: number;
@@ -134,6 +145,7 @@ export interface RepositoryAnalytics {
   repository_id: string;
   full_name: string;
   acceptance_over_time: AcceptancePoint[];
+  merge_time_over_time: MergeTimePoint[];
   severity_distribution: SeverityCount[];
   top_categories: CategoryCount[];
   conflicts: ConflictTableRow[];

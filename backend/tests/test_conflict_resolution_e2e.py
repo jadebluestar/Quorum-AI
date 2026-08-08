@@ -84,17 +84,17 @@ class StubEmptyAgent:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return []
 
 
 class StubSecurityAgent(StubEmptyAgent):
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [SECURITY_FINDING]
 
 
 class StubPerformanceAgent(StubEmptyAgent):
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [PERFORMANCE_FINDING]
 
 
@@ -111,6 +111,18 @@ class ScriptedLLMClient:
         pass
 
 
+class NoOpContextOracle:
+    """Stands in for the real Context Oracle (app/agents/context_oracle.py)
+    so this test never makes a real LLM call for change-intent
+    extraction — same rationale as ConflictResolverRealLogicStubLLM below."""
+
+    def __init__(self, *args, **kwargs):
+        self.llm_client = None
+
+    async def extract_change_intent(self, pr_title, pr_description):
+        return None
+
+
 class ConflictResolverRealLogicStubLLM(ConflictResolver):
     """The real ConflictResolver (real 3-turn orchestration, real
     escalation-threshold logic) with only the underlying LLM client
@@ -124,6 +136,32 @@ class ConflictResolverRealLogicStubLLM(ConflictResolver):
                     {"finding_a_defense": "SQL injection is a real, exploitable risk here.", "finding_b_defense": "String rebuilding on every call is wasteful."},
                     {"finding_a_rebuttal": "The overhead is negligible next to the injection risk.", "finding_b_rebuttal": "A parameterized query would fix both concerns at once."},
                     JUDGE_VERDICT,
+                ]
+            )
+        )
+
+
+ESCALATED_JUDGE_VERDICT = {
+    "winning_agent": None,
+    "confidence": 0.3,
+    "trade_off_summary": "Both concerns are legitimate; a human should weigh in.",
+    "conditions": None,
+    "escalate_to_human": True,
+    # Even an escalated (no clear winner) verdict can still offer its best
+    # patch as a starting point for the human reviewer — post-launch
+    # "Nitrous" upgrade.
+    "combined_suggestion": "Use a parameterized IN clause instead of string interpolation.",
+}
+
+
+class ConflictResolverEscalatedStubLLM(ConflictResolver):
+    def __init__(self, *args, **kwargs):
+        super().__init__(
+            llm_client=ScriptedLLMClient(
+                [
+                    {"finding_a_defense": "...", "finding_b_defense": "..."},
+                    {"finding_a_rebuttal": "...", "finding_b_rebuttal": "..."},
+                    ESCALATED_JUDGE_VERDICT,
                 ]
             )
         )
@@ -181,6 +219,7 @@ async def test_security_vs_performance_conflict_is_detected_resolved_and_persist
     monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", StubEmptyAgent)
     monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", StubEmptyAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", ConflictResolverRealLogicStubLLM)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
 
     await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
@@ -216,5 +255,65 @@ async def test_security_vs_performance_conflict_is_detected_resolved_and_persist
         assert "finding_a_defense" in verdict.debate_log[0]
         assert "finding_a_rebuttal" in verdict.debate_log[1]
         assert verdict.debate_log[2] == JUDGE_VERDICT
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+async def test_debate_combined_suggestion_reaches_the_winning_findings_posted_comment(review_job, monkeypatch):
+    """Post-launch "Nitrous" upgrade: the judge's adjudicated patch
+    (combined_suggestion) — not just whichever solo suggested_diff the
+    winning agent proposed before the debate — is what actually gets
+    posted to GitHub as the ```suggestion``` block on the surviving
+    finding."""
+    monkeypatch.setattr("app.orchestrator.graph.BugAgentV0", StubEmptyAgent)
+    monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
+    monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
+    monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", StubEmptyAgent)
+    monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", StubEmptyAgent)
+    monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", ConflictResolverRealLogicStubLLM)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
+    github_client = StubGithubClient()
+    monkeypatch.setattr("app.agents.tasks.GithubClient", lambda: github_client)
+
+    await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
+
+    session = SessionLocal()
+    try:
+        security_row = session.query(Finding).filter_by(review_job_id=review_job.id, category="SECURITY").one()
+        assert security_row.suggested_diff == "Use a parameterized IN clause instead of string interpolation."
+    finally:
+        session.close()
+
+    assert len(github_client.create_review_calls) == 1
+    posted_bodies = [c["body"] for c in github_client.create_review_calls[0]["comments"]]
+    assert any("```suggestion" in body and "parameterized IN clause" in body for body in posted_bodies), (
+        "the debate's adjudicated patch should be posted as a GitHub suggestion block"
+    )
+
+
+@pytest.mark.asyncio
+async def test_escalated_conflict_still_applies_combined_suggestion_to_both_findings(review_job, monkeypatch):
+    """An escalated (no clear winner) verdict can still carry the judge's
+    best-effort patch — both surviving findings get it, since neither is
+    marked wrong, giving the human reviewer a concrete starting point."""
+    monkeypatch.setattr("app.orchestrator.graph.BugAgentV0", StubEmptyAgent)
+    monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
+    monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
+    monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", StubEmptyAgent)
+    monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", StubEmptyAgent)
+    monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", ConflictResolverEscalatedStubLLM)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
+    monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
+
+    await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
+
+    session = SessionLocal()
+    try:
+        findings = session.query(Finding).filter_by(review_job_id=review_job.id).all()
+        assert len(findings) == 2
+        for finding in findings:
+            assert finding.status == "escalated"
+            assert finding.suggested_diff == "Use a parameterized IN clause instead of string interpolation."
     finally:
         session.close()

@@ -39,7 +39,7 @@ class StubDupAgentA:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="security",
@@ -62,7 +62,7 @@ class StubDupAgentB:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="bug",
@@ -85,8 +85,20 @@ class StubEmptyAgent:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return []
+
+
+class NoOpContextOracle:
+    """Stands in for the real Context Oracle (app/agents/context_oracle.py)
+    so this test never makes a real LLM call for change-intent
+    extraction — same rationale as StubConflictResolver below."""
+
+    def __init__(self, *args, **kwargs):
+        self.llm_client = None
+
+    async def extract_change_intent(self, pr_title, pr_description):
+        return None
 
 
 class StubConflictResolver:
@@ -166,6 +178,7 @@ async def test_near_duplicate_findings_one_merged_only_primary_posted(review_job
     monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", StubEmptyAgent)
     monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", StubEmptyAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     github_client = StubGithubClient()
     monkeypatch.setattr("app.agents.tasks.GithubClient", lambda: github_client)
 
@@ -228,7 +241,7 @@ class StubSecurityFinding:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="security",
@@ -251,7 +264,7 @@ class StubPerformanceFinding:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="performance",
@@ -276,6 +289,7 @@ async def test_repository_preferences_reweight_posting_order(review_job, monkeyp
     monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", StubEmptyAgent)
     monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", StubEmptyAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     github_client = StubGithubClient()
     monkeypatch.setattr("app.agents.tasks.GithubClient", lambda: github_client)
 

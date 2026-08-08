@@ -5,13 +5,14 @@ import { useParams } from "react-router-dom";
 import { AcceptanceLineChart } from "../components/AcceptanceLineChart";
 import { ConflictTable } from "../components/ConflictTable";
 import { Layout } from "../components/Layout";
+import { computeMergeTimeBadge, MergeTimeChart } from "../components/MergeTimeChart";
 import { QueryState } from "../components/QueryState";
 import { RepoTabs } from "../components/RepoTabs";
 import { SeverityPieChart } from "../components/SeverityPieChart";
 import { TopCategoriesBarChart } from "../components/TopCategoriesBarChart";
 import { apiFetch, UnauthorizedError } from "../lib/api";
 import { useAuth } from "../lib/useAuth";
-import type { RepositoryAnalytics } from "../types";
+import type { MergeTimePoint, RepositoryAnalytics } from "../types";
 
 export function Analytics() {
   const { repositoryId } = useParams<{ repositoryId: string }>();
@@ -36,6 +37,12 @@ export function Analytics() {
         {data && (
           <div className="mx-auto max-w-4xl p-6">
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              <Section
+                title="Time to merge (30 days)"
+                caption="Average hours from PR open to merge, split by whether Quorum AI actually posted a review on it. This is the metric that answers 'is this tool worth the wait'."
+              >
+                <MergeTimeBadgeAndChart points={data.merge_time_over_time} />
+              </Section>
               <Section
                 title="Acceptance rate (30 days)"
                 caption="How often your team agrees with posted findings (👍 vs 👎 on GitHub). Higher means Quorum AI's calls are landing well; this also drives the nightly re-ranking (see Preferences)."
@@ -65,6 +72,28 @@ export function Analytics() {
         )}
       </QueryState>
     </Layout>
+  );
+}
+
+function MergeTimeBadgeAndChart({ points }: { points: MergeTimePoint[] }) {
+  const badge = computeMergeTimeBadge(points);
+  return (
+    <div>
+      {badge && (
+        <div className="px-4 pt-3">
+          <span
+            className="inline-block rounded-full px-2.5 py-0.5 text-xs font-medium"
+            style={{
+              backgroundColor: badge.tone === "good" ? "var(--status-good)" : "var(--status-critical)",
+              color: "white",
+            }}
+          >
+            {badge.message}
+          </span>
+        </div>
+      )}
+      <MergeTimeChart points={points} />
+    </div>
   );
 }
 

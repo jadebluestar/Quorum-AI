@@ -175,6 +175,37 @@ class GithubClient:
         response = await self._request("POST", f"/repos/{owner}/{repo}/hooks", json=payload)
         return response.json()
 
+    async def list_pulls(
+        self, owner: str, repo: str, *, state: str = "closed", page: int = 1, per_page: int = 100
+    ) -> list[dict]:
+        """One page of PRs in the given state, sorted most-recently-updated
+        first. Used by the historical merge-metrics backfill
+        (app/services/historical_metrics.py) to walk backward from "now"
+        and stop as soon as PRs fall outside its lookback window, rather
+        than paging through a repo's entire PR history — sorting by
+        `updated` (not `created`) is what makes that safe: a closed/merged
+        PR's `updated_at` is always >= its `merged_at`, so nothing within
+        the window can be missed.
+        """
+        response = await self._request(
+            "GET",
+            f"/repos/{owner}/{repo}/pulls",
+            params={"state": state, "sort": "updated", "direction": "desc", "per_page": per_page, "page": page},
+        )
+        return response.json()
+
+    async def get_collaborator_permission(self, owner: str, repo: str, username: str) -> str:
+        """One of "admin"|"write"|"read"|"none" — GitHub's own graded
+        permission level for a specific user on this repo, checked live
+        using this deployment's shared token (Quorum AI never obtains a
+        per-user GitHub token — see app/core/auth.py's module docstring).
+        Used to enforce that only people who actually have GitHub access
+        to a repo can see its Quorum AI dashboard (post-launch
+        access-control fix — see app/services/access_control.py).
+        """
+        response = await self._request("GET", f"/repos/{owner}/{repo}/collaborators/{username}/permission")
+        return response.json().get("permission", "none")
+
     async def create_review(
         self,
         owner: str,
@@ -190,5 +221,79 @@ class GithubClient:
         response = await self._request("POST", f"/repos/{owner}/{repo}/pulls/{pr_number}/reviews", json=payload)
         return response.json()
 
+    async def create_issue_comment(self, owner: str, repo: str, pr_number: int, body: str) -> dict:
+        """A plain PR-conversation comment (PRs are issues under the hood)
+        — not anchored to any diff line, so no "Commit suggestion" button
+        and no resolvable thread. Used only as the human-override flow's
+        fallback (app/agents/override_tasks.py) when the overridden
+        finding's line is no longer part of the current diff; the normal
+        path posts a single-comment review instead (create_review with one
+        entry in `comments`) specifically so the suggestion IS committable
+        and the thread IS resolvable — genuine GitHub features that only
+        exist on inline review comments, not plain issue comments.
+        """
+        response = await self._request(
+            "POST", f"/repos/{owner}/{repo}/issues/{pr_number}/comments", json={"body": body}
+        )
+        return response.json()
+
+    async def graphql(self, query: str, variables: dict | None = None) -> dict:
+        """POSTs to GitHub's GraphQL API (one shared endpoint, unlike
+        REST's per-resource paths) — used only for the handful of things
+        REST genuinely can't do, like reading/resolving a review thread's
+        state (app/services/conflict_override.py's human-override poll;
+        see signal_collector.py's own docstring on why "dismissed" is
+        GraphQL-only). A GraphQL response is HTTP 200 even on a
+        query-level error, so `errors` is checked explicitly here rather
+        than relying on _request()'s raise_for_status().
+        """
+        response = await self._request("POST", "/graphql", json={"query": query, "variables": variables or {}})
+        body = response.json()
+        if body.get("errors"):
+            raise GithubGraphQLError(body["errors"])
+        return body["data"]
+
+    async def get_review_thread_for_comment(self, comment_node_id: str) -> dict | None:
+        """The review thread a given review comment belongs to — `id`
+        (needed to resolve it), `isResolved`, `isOutdated`. None if the
+        comment's node id doesn't resolve to a review comment at all
+        (e.g. it was actually posted as a plain issue comment, the
+        human-override fallback path, which has no thread).
+        """
+        data = await self.graphql(_REVIEW_THREAD_FOR_COMMENT_QUERY, {"commentId": comment_node_id})
+        node = data.get("node")
+        if node is None:
+            return None
+        return node.get("pullRequestReviewThread")
+
+    async def resolve_review_thread(self, thread_id: str) -> dict:
+        data = await self.graphql(_RESOLVE_REVIEW_THREAD_MUTATION, {"threadId": thread_id})
+        return data["resolveReviewThread"]["thread"]
+
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+class GithubGraphQLError(Exception):
+    """Raised when GitHub's GraphQL API returns a 200 with a query-level
+    `errors` array — a different failure mode than the HTTPStatusError
+    _request() already handles for REST calls."""
+
+
+_REVIEW_THREAD_FOR_COMMENT_QUERY = """
+query($commentId: ID!) {
+  node(id: $commentId) {
+    ... on PullRequestReviewComment {
+      pullRequestReviewThread { id isResolved isOutdated }
+    }
+  }
+}
+"""
+
+_RESOLVE_REVIEW_THREAD_MUTATION = """
+mutation($threadId: ID!) {
+  resolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}
+"""

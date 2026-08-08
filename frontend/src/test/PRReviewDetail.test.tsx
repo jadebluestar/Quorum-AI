@@ -83,6 +83,9 @@ const REVIEW_DETAIL: ReviewDetail = {
       escalate_to_human: false,
       combined_suggestion: null,
       debate_log: [{}, {}, {}],
+      human_override_choice: null,
+      human_override_patch: null,
+      resolved_by_human_at: null,
     },
   ],
 };

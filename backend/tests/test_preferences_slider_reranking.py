@@ -33,6 +33,19 @@ RAW_DIFF = """--- a/multi.py
      return a
 """
 
+async def _always_allowed(*args, **kwargs) -> bool:
+    return True
+
+
+@pytest.fixture(autouse=True)
+def _allow_all_repository_access(monkeypatch):
+    """Per-repository access control (post-launch, app/services/access_control.py)
+    checks the requester's real GitHub permission on the repo — this repo
+    doesn't exist on real GitHub, so this test stubs that check "allowed"
+    and covers the check itself separately in tests/test_access_control.py."""
+    monkeypatch.setattr("app.routers.api.user_can_access_repository", _always_allowed)
+
+
 CONTEXTS = [
     {
         "file_path": "multi.py",
@@ -49,7 +62,7 @@ class StubEmptyAgent:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return []
 
 
@@ -59,7 +72,7 @@ class StubQualityFinding:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="quality",
@@ -82,7 +95,7 @@ class StubSecurityFinding:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="security",
@@ -97,6 +110,18 @@ class StubSecurityFinding:
                 cvss_score=7.0,
             )
         ]
+
+
+class NoOpContextOracle:
+    """Stands in for the real Context Oracle (app/agents/context_oracle.py)
+    so this test never makes a real LLM call for change-intent
+    extraction — same rationale as StubConflictResolver below."""
+
+    def __init__(self, *args, **kwargs):
+        self.llm_client = None
+
+    async def extract_change_intent(self, pr_title, pr_description):
+        return None
 
 
 class StubConflictResolver:
@@ -164,6 +189,7 @@ async def _run_pipeline_for(repository, pr_number, monkeypatch):
     monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", StubQualityFinding)
     monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", StubEmptyAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     github_client = StubGithubClient()
     monkeypatch.setattr("app.agents.tasks.GithubClient", lambda: github_client)
 

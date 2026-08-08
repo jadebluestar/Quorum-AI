@@ -43,6 +43,19 @@ class StubLLMClient:
         pass
 
 
+class NoOpContextOracle:
+    """Stands in for the real Context Oracle (app/agents/context_oracle.py)
+    so tests never make a real LLM call for change-intent extraction —
+    same rationale as StubLLMClient/StubConflictResolver below: no OpenAI
+    network access or API key is available here."""
+
+    def __init__(self, *args, **kwargs):
+        self.llm_client = None
+
+    async def extract_change_intent(self, pr_title, pr_description):
+        return None
+
+
 class StubConflictResolver:
     def __init__(self, *args, **kwargs):
         self.llm_client = None
@@ -250,6 +263,7 @@ async def test_full_pipeline_p95_latency_under_90s_across_five_prs(clean_repo, m
     monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", QualityAgentStubLLM)
     monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", TestCoverageAgentStubLLM)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
 
     session = SessionLocal()

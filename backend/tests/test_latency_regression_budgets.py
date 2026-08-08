@@ -65,6 +65,18 @@ class StubLLMClient:
         pass
 
 
+class NoOpContextOracle:
+    """Stands in for the real Context Oracle (app/agents/context_oracle.py)
+    so this test never makes a real LLM call for change-intent
+    extraction — same rationale as StubConflictResolver below."""
+
+    def __init__(self, *args, **kwargs):
+        self.llm_client = None
+
+    async def extract_change_intent(self, pr_title, pr_description):
+        return None
+
+
 class StubConflictResolver:
     def __init__(self, *args, **kwargs):
         self.llm_client = None
@@ -200,6 +212,7 @@ async def test_agent_conflict_synthesis_post_stages_stay_under_budget(review_job
     monkeypatch.setattr("app.orchestrator.graph.CodeQualityAgent", QualityAgentStubLLM)
     monkeypatch.setattr("app.orchestrator.graph.TestCoverageAgent", TestCoverageAgentStubLLM)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
 
     await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)

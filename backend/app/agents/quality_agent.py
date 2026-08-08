@@ -1,7 +1,8 @@
 import logging
+from dataclasses import asdict
 
-from app.agents.base import BaseAgent, FindingsObject, llm_unavailable_finding
-from app.agents.prompts import QUALITY_AGENT_SYSTEM_PROMPT, build_quality_agent_user_prompt
+from app.agents.base import BaseAgent, DraftStageResult, FindingsObject, llm_unavailable_finding
+from app.agents.prompts import QUALITY_AGENT_SYSTEM_PROMPT, apply_change_intent, build_quality_agent_user_prompt
 from app.core.cache import cache_key_for_chunk, get_cached_response, set_cached_response
 from app.core.llm_client import LLMClient, LLMError
 from app.services.impact import compute_impact_score
@@ -118,14 +119,12 @@ class CodeQualityAgent(BaseAgent):
             self._solid_issues(context),
         )
 
-    async def analyze(self, context: dict) -> list[FindingsObject]:
-        """Full pipeline: static findings (pylint + jscpd + SOLID AST pass)
-        are emitted directly — same rationale as SecurityAgentV0 and
-        PerformanceAgentV0 — and fed to an LLM stage that can add
-        reasoning/dismiss a weak candidate.
-
-        Static-first filter (Weekend 4/7 cost control): the LLM call is
-        skipped when static analysis found nothing at all.
+    async def run_draft_stage(self, context: dict) -> DraftStageResult:
+        """Draft Detector (post-launch): pylint + jscpd + SOLID AST pass
+        only, no LLM/network call. These static findings are already
+        complete/postable on their own (same rationale as SecurityAgentV0)
+        — a draft author sees them immediately; only the LLM's additional
+        reasoning/dismissals wait for "ready for review".
         """
         pylint_results = self._pylint_results(context)
         clone_matches = self._clone_matches(context)
@@ -133,18 +132,47 @@ class CodeQualityAgent(BaseAgent):
         static_findings = self._static_findings(context, pylint_results, clone_matches, solid_issues)
 
         if not static_findings:
-            return []
+            return DraftStageResult(findings=[], llm_needed=False)
 
-        cache_key = cache_key_for_chunk(self.agent_name, context["surrounding_context"])
+        solid_payload = [{"kind": i.kind, "line": i.line, "message": i.message} for i in solid_issues]
+        return DraftStageResult(
+            findings=static_findings,
+            llm_needed=True,
+            llm_payload={
+                "static_findings": [asdict(f) for f in static_findings],
+                "pylint_results": pylint_results,
+                "clone_matches": clone_matches,
+                "solid_payload": solid_payload,
+            },
+        )
+
+    async def run_llm_stage(
+        self, context: dict, llm_payload: dict, change_intent: str | None = None
+    ) -> list[FindingsObject]:
+        """The LLM half of analyze(), parameterized on a cached llm_payload
+        (from run_draft_stage()) instead of recomputing pylint/jscpd/SOLID
+        results — shared by analyze() itself (cold path, below) and the
+        Draft Detector's resume-from-cache path (app/orchestrator/graph.py).
+
+        `change_intent` (Context Oracle, post-launch) is folded into the
+        cache key alongside the code chunk — see bug_agent.py's
+        run_llm_stage() for why a cache key that ignored it would risk
+        serving a stale, wrongly-intent-scoped response.
+        """
+        static_findings = [FindingsObject(**d) for d in llm_payload["static_findings"]]
+
+        cache_key = cache_key_for_chunk(self.agent_name, f"{context['surrounding_context']}|intent={change_intent or ''}")
         cached_response = get_cached_response(cache_key)
         if cached_response is not None:
             response = cached_response
         else:
             self.llm_client = self.llm_client or LLMClient()
-            solid_payload = [{"kind": i.kind, "line": i.line, "message": i.message} for i in solid_issues]
-            user_prompt = build_quality_agent_user_prompt(context, pylint_results, clone_matches, solid_payload)
+            user_prompt = build_quality_agent_user_prompt(
+                context, llm_payload["pylint_results"], llm_payload["clone_matches"], llm_payload["solid_payload"]
+            )
+            system_prompt = apply_change_intent(QUALITY_AGENT_SYSTEM_PROMPT, change_intent)
             try:
-                response = await self.llm_client.complete_json(QUALITY_AGENT_SYSTEM_PROMPT, user_prompt)
+                response = await self.llm_client.complete_json(system_prompt, user_prompt)
             except LLMError:
                 logger.warning("LLM call failed after retries, degrading gracefully", exc_info=True)
                 return static_findings + [llm_unavailable_finding(self.agent_name, self.category, context)]
@@ -175,3 +203,23 @@ class CodeQualityAgent(BaseAgent):
             )
 
         return static_findings + llm_findings
+
+    async def analyze(self, context: dict, change_intent: str | None = None) -> list[FindingsObject]:
+        """Full pipeline: static findings (pylint + jscpd + SOLID AST pass)
+        are emitted directly — same rationale as SecurityAgentV0 and
+        PerformanceAgentV0 — and fed to an LLM stage that can add
+        reasoning/dismiss a weak candidate.
+
+        Static-first filter (Weekend 4/7 cost control): the LLM call is
+        skipped when static analysis found nothing at all. Implemented as
+        run_draft_stage() + run_llm_stage() so the Draft Detector can run
+        the first half ahead of time and the second half later without
+        duplicating either.
+
+        `change_intent` (Context Oracle, post-launch): see prompts.py's
+        apply_change_intent().
+        """
+        draft_result = await self.run_draft_stage(context)
+        if not draft_result.llm_needed:
+            return draft_result.findings
+        return await self.run_llm_stage(context, draft_result.llm_payload, change_intent)

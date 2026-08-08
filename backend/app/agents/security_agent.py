@@ -1,7 +1,8 @@
 import logging
+from dataclasses import asdict
 
-from app.agents.base import BaseAgent, FindingsObject, llm_unavailable_finding
-from app.agents.prompts import SECURITY_AGENT_SYSTEM_PROMPT, build_security_agent_user_prompt
+from app.agents.base import BaseAgent, DraftStageResult, FindingsObject, llm_unavailable_finding
+from app.agents.prompts import SECURITY_AGENT_SYSTEM_PROMPT, apply_change_intent, build_security_agent_user_prompt
 from app.core.cache import cache_key_for_chunk, get_cached_response, set_cached_response
 from app.core.llm_client import LLMClient, LLMError
 from app.core.nvd_client import NVDClient
@@ -167,43 +168,68 @@ class SecurityAgentV0(BaseAgent):
                     findings.append(finding)
         return findings
 
-    async def analyze(self, context: dict) -> list[FindingsObject]:
-        """Full pipeline: Bandit + secrets findings are emitted directly
-        (already CVSS/CWE-scored — see _static_findings) *and* fed to an
-        OWASP-Top-10-framed LLM reasoning stage that can add its own
-        findings (cwe_id required in its schema) with reasoning/suggested
-        diffs the static tools can't produce. A separate NVD CVE lookup
-        runs independently since it can surface a finding even on an
-        otherwise-clean diff (a newly imported package that's simply
-        known-vulnerable).
-
-        Static-first filter (Weekend 4/5 cost control): the LLM call is
-        skipped when neither Bandit nor the secrets detector found
-        anything — the static/CVE findings are unaffected by this filter.
+    async def run_draft_stage(self, context: dict) -> DraftStageResult:
+        """Draft Detector (post-launch): Bandit + secrets-detector + NVD CVE
+        lookup — all non-LLM. The CVE lookup is a network call but it's
+        free and not what this feature is trying to defer (only paid LLM
+        calls are), so it still runs while the PR is a draft, same as
+        analyze(). Bandit/secrets/CVE findings are already complete and
+        postable on their own (see _static_findings()'s docstring) — a
+        draft author sees these immediately; only the LLM's *additional*
+        findings wait for "ready for review".
         """
         bandit_results = self._bandit_results(context)
         secret_matches = self._secret_matches(context)
         static_findings = self._static_findings(context, bandit_results, secret_matches)
         cve_findings = await self._cve_findings(context)
+        visible_findings = static_findings + cve_findings
 
         if not bandit_results and not secret_matches:
-            return static_findings + cve_findings
+            return DraftStageResult(findings=visible_findings, llm_needed=False)
 
-        cache_key = cache_key_for_chunk(self.agent_name, context["surrounding_context"])
+        secret_payload = [
+            {"kind": m.kind, "line_number": m.line_number, "redacted": m.redacted} for m in secret_matches
+        ]
+        return DraftStageResult(
+            findings=visible_findings,
+            llm_needed=True,
+            llm_payload={
+                "bandit_results": bandit_results,
+                "secret_payload": secret_payload,
+                "visible_findings": [asdict(f) for f in visible_findings],
+            },
+        )
+
+    async def run_llm_stage(
+        self, context: dict, llm_payload: dict, change_intent: str | None = None
+    ) -> list[FindingsObject]:
+        """The LLM half of analyze(), parameterized on a cached llm_payload
+        (from run_draft_stage()) instead of recomputing Bandit/secrets/CVE
+        results — shared by analyze() itself (cold path, below) and the
+        Draft Detector's resume-from-cache path (app/orchestrator/graph.py).
+
+        `change_intent` (Context Oracle, post-launch) is folded into the
+        cache key alongside the code chunk — see bug_agent.py's
+        run_llm_stage() for why a cache key that ignored it would risk
+        serving a stale, wrongly-intent-scoped response.
+        """
+        visible_findings = [FindingsObject(**d) for d in llm_payload["visible_findings"]]
+        bandit_results = llm_payload["bandit_results"]
+        secret_payload = llm_payload["secret_payload"]
+
+        cache_key = cache_key_for_chunk(self.agent_name, f"{context['surrounding_context']}|intent={change_intent or ''}")
         cached_response = get_cached_response(cache_key)
         if cached_response is not None:
             response = cached_response
         else:
             self.llm_client = self.llm_client or LLMClient()
-            secret_payload = [
-                {"kind": m.kind, "line_number": m.line_number, "redacted": m.redacted} for m in secret_matches
-            ]
             user_prompt = build_security_agent_user_prompt(context, bandit_results, secret_payload)
+            system_prompt = apply_change_intent(SECURITY_AGENT_SYSTEM_PROMPT, change_intent)
             try:
-                response = await self.llm_client.complete_json(SECURITY_AGENT_SYSTEM_PROMPT, user_prompt)
+                response = await self.llm_client.complete_json(system_prompt, user_prompt)
             except LLMError:
                 logger.warning("LLM call failed after retries, degrading gracefully", exc_info=True)
-                return static_findings + cve_findings + [llm_unavailable_finding(self.agent_name, self.category, context)]
+                return visible_findings + [llm_unavailable_finding(self.agent_name, self.category, context)]
             set_cached_response(cache_key, response)
 
         llm_findings = []
@@ -228,4 +254,29 @@ class SecurityAgentV0(BaseAgent):
                 )
             )
 
-        return static_findings + cve_findings + llm_findings
+        return visible_findings + llm_findings
+
+    async def analyze(self, context: dict, change_intent: str | None = None) -> list[FindingsObject]:
+        """Full pipeline: Bandit + secrets findings are emitted directly
+        (already CVSS/CWE-scored — see _static_findings) *and* fed to an
+        OWASP-Top-10-framed LLM reasoning stage that can add its own
+        findings (cwe_id required in its schema) with reasoning/suggested
+        diffs the static tools can't produce. A separate NVD CVE lookup
+        runs independently since it can surface a finding even on an
+        otherwise-clean diff (a newly imported package that's simply
+        known-vulnerable).
+
+        Static-first filter (Weekend 4/5 cost control): the LLM call is
+        skipped when neither Bandit nor the secrets detector found
+        anything — the static/CVE findings are unaffected by this filter.
+        Implemented as run_draft_stage() + run_llm_stage() so the Draft
+        Detector can run the first half ahead of time and the second half
+        later without duplicating either.
+
+        `change_intent` (Context Oracle, post-launch): see prompts.py's
+        apply_change_intent().
+        """
+        draft_result = await self.run_draft_stage(context)
+        if not draft_result.llm_needed:
+            return draft_result.findings
+        return await self.run_llm_stage(context, draft_result.llm_payload, change_intent)

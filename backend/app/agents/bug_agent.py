@@ -1,7 +1,7 @@
 import logging
 
-from app.agents.base import BaseAgent, FindingsObject, llm_unavailable_finding
-from app.agents.prompts import BUG_AGENT_SYSTEM_PROMPT, build_bug_agent_user_prompt
+from app.agents.base import BaseAgent, DraftStageResult, FindingsObject, llm_unavailable_finding
+from app.agents.prompts import BUG_AGENT_SYSTEM_PROMPT, apply_change_intent, build_bug_agent_user_prompt
 from app.core.cache import cache_key_for_chunk, get_cached_response, set_cached_response
 from app.core.llm_client import LLMClient, LLMError
 from app.services.semgrep_runner import run_semgrep
@@ -55,30 +55,46 @@ class BugAgentV0(BaseAgent):
 
         return findings
 
-    async def analyze(self, context: dict) -> list[FindingsObject]:
-        """Full pipeline: static Semgrep results feed an LLM reasoning stage
-        (see ARCHITECTURE.md §5 for the prompt template) whose JSON response
-        is the agent's final output.
-
-        Static-first filter (Weekend 4 cost control): when Semgrep reports
-        zero findings, the LLM call is skipped entirely rather than asking
-        it to find something from a clean static pass — this is BugAgentV0's
-        only static tool for now; Weekend 5 layers Bandit in for the
-        Security agent the same way.
+    async def run_draft_stage(self, context: dict) -> DraftStageResult:
+        """Draft Detector (post-launch): Semgrep only, no LLM/network call —
+        the exact static-first-filter check analyze() uses to decide
+        whether it would call the LLM at all. bug_agent's final analyze()
+        output has always been LLM-only (see run_llm_stage()'s docstring),
+        so this stage's visible `findings` stays empty either way — a
+        draft's early signal from this agent is "will there be a finding
+        here at all" (llm_needed), not the Semgrep hits themselves.
         """
         semgrep_results = self._semgrep_results(context)
         if not semgrep_results:
-            return []
+            return DraftStageResult(findings=[], llm_needed=False)
+        return DraftStageResult(findings=[], llm_needed=True, llm_payload={"semgrep_results": semgrep_results})
 
-        cache_key = cache_key_for_chunk(self.agent_name, context["surrounding_context"])
+    async def run_llm_stage(
+        self, context: dict, llm_payload: dict, change_intent: str | None = None
+    ) -> list[FindingsObject]:
+        """The LLM half of analyze(), parameterized on a cached llm_payload
+        (from run_draft_stage()) instead of recomputing Semgrep results —
+        shared by analyze() itself (cold path, below) and the Draft
+        Detector's resume-from-cache path (app/orchestrator/graph.py).
+
+        `change_intent` (Context Oracle, post-launch) is folded into the
+        cache key alongside the code chunk itself — the same chunk can
+        legitimately get a different LLM response depending on the PR's
+        stated intent (see prompts.py's apply_change_intent()), so a cache
+        key that ignored it could serve a stale, wrongly-intent-scoped
+        response for a different PR that happens to touch the same code.
+        """
+        semgrep_results = llm_payload["semgrep_results"]
+        cache_key = cache_key_for_chunk(self.agent_name, f"{context['surrounding_context']}|intent={change_intent or ''}")
         cached_response = get_cached_response(cache_key)
         if cached_response is not None:
             response = cached_response
         else:
             self.llm_client = self.llm_client or LLMClient()
             user_prompt = build_bug_agent_user_prompt(context, semgrep_results)
+            system_prompt = apply_change_intent(BUG_AGENT_SYSTEM_PROMPT, change_intent)
             try:
-                response = await self.llm_client.complete_json(BUG_AGENT_SYSTEM_PROMPT, user_prompt)
+                response = await self.llm_client.complete_json(system_prompt, user_prompt)
             except LLMError:
                 logger.warning("LLM call failed after retries, degrading gracefully", exc_info=True)
                 return [llm_unavailable_finding(self.agent_name, self.category, context)]
@@ -106,3 +122,25 @@ class BugAgentV0(BaseAgent):
             )
 
         return findings
+
+    async def analyze(self, context: dict, change_intent: str | None = None) -> list[FindingsObject]:
+        """Full pipeline: static Semgrep results feed an LLM reasoning stage
+        (see ARCHITECTURE.md §5 for the prompt template) whose JSON response
+        is the agent's final output.
+
+        Static-first filter (Weekend 4 cost control): when Semgrep reports
+        zero findings, the LLM call is skipped entirely rather than asking
+        it to find something from a clean static pass — this is BugAgentV0's
+        only static tool for now; Weekend 5 layers Bandit in for the
+        Security agent the same way. Implemented as run_draft_stage() +
+        run_llm_stage() so the Draft Detector can run the first half ahead
+        of time and the second half later without duplicating either.
+
+        `change_intent` (Context Oracle, post-launch) is the PR-wide
+        "change intent" string, or None for a PR with no useful
+        title/description — see prompts.py's apply_change_intent().
+        """
+        draft_result = await self.run_draft_stage(context)
+        if not draft_result.llm_needed:
+            return draft_result.findings
+        return await self.run_llm_stage(context, draft_result.llm_payload, change_intent)

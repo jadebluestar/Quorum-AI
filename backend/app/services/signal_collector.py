@@ -75,7 +75,7 @@ def _sync_reaction_signals(session: Session, finding: Finding, repository_id, si
     return delta
 
 
-async def _check_apply_suggestion(
+async def check_apply_suggestion(
     session: Session, github: GithubClient, repository: Repository, review_job: ReviewJob, finding: Finding
 ) -> int:
     if not finding.suggested_diff or _has_signal(session, finding.id, "apply_suggestion"):
@@ -177,7 +177,7 @@ async def collect_signals_for_review_job(
             new_signal_count += _sync_reaction_signals(session, finding, repository.id, "accept", accept_count)
             new_signal_count += _sync_reaction_signals(session, finding, repository.id, "reject", reject_count)
 
-        new_signal_count += await _check_apply_suggestion(session, github, repository, review_job, finding)
+        new_signal_count += await check_apply_suggestion(session, github, repository, review_job, finding)
 
     return new_signal_count
 

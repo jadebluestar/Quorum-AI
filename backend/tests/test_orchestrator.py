@@ -33,7 +33,7 @@ def _make_stub_agent(agent_name: str, category: str, line: int, title: str):
         def __init__(self, *args, **kwargs):
             pass
 
-        async def analyze(self, context):
+        async def analyze(self, context, change_intent=None):
             return [_stub_finding(agent_name, category, line, title)]
 
     StubAgent.agent_name = agent_name

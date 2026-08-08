@@ -43,6 +43,9 @@ function makeConflict(overrides: Partial<Conflict> = {}): Conflict {
       { finding_a_rebuttal: "rebuttal A", finding_b_rebuttal: "rebuttal B" },
       { trade_off_summary: "Security risk outweighs the performance cost here." },
     ],
+    human_override_choice: null,
+    human_override_patch: null,
+    resolved_by_human_at: null,
     ...overrides,
   };
 }

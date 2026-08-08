@@ -44,7 +44,7 @@ class StubBugAgent:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="bug",
@@ -66,7 +66,7 @@ class StubSecurityAgent:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="security",
@@ -90,7 +90,7 @@ class StubPerformanceAgent:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return [
             FindingsObject(
                 agent_name="performance",
@@ -105,6 +105,18 @@ class StubPerformanceAgent:
                 impact_score=1.2,
             )
         ]
+
+
+class NoOpContextOracle:
+    """Stands in for the real Context Oracle (app/agents/context_oracle.py)
+    so these tests never make a real LLM call for change-intent
+    extraction — same rationale as StubConflictResolver below."""
+
+    def __init__(self, *args, **kwargs):
+        self.llm_client = None
+
+    async def extract_change_intent(self, pr_title, pr_description):
+        return None
 
 
 class StubConflictResolver:
@@ -187,6 +199,7 @@ async def test_run_review_pipeline_persists_findings_posts_review_and_completes_
     monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
     monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
 
     await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
@@ -225,13 +238,14 @@ async def test_run_review_pipeline_survives_one_agent_raising(review_job, monkey
     # not propagated — so the other agents' findings still get persisted
     # and posted, and the job still completes.
     class ExplodingAgent(StubBugAgent):
-        async def analyze(self, context):
+        async def analyze(self, context, change_intent=None):
             raise RuntimeError("boom")
 
     monkeypatch.setattr("app.orchestrator.graph.BugAgentV0", ExplodingAgent)
     monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
     monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
 
     await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
@@ -263,6 +277,7 @@ async def test_run_review_pipeline_marks_job_failed_on_exception_outside_agent_n
     monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
     monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", ExplodingGithubClient)
 
     await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
@@ -282,6 +297,7 @@ async def test_run_review_pipeline_missing_job_id_is_a_noop(monkeypatch):
     monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
     monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
     monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
 
     # should not raise even though this review job doesn't exist

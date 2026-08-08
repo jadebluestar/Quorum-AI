@@ -20,6 +20,20 @@ def _auth_headers():
     return {"Authorization": f"Bearer {token}"}
 
 
+async def _always_allowed(*args, **kwargs) -> bool:
+    return True
+
+
+@pytest.fixture(autouse=True)
+def _allow_all_repository_access(monkeypatch):
+    """Per-repository access control (post-launch, app/services/access_control.py)
+    checks the requester's real GitHub permission on the repo — this repo
+    doesn't exist on real GitHub, so every test here stubs that check
+    "allowed" and covers the check itself separately in
+    tests/test_access_control.py."""
+    monkeypatch.setattr("app.routers.api.user_can_access_repository", _always_allowed)
+
+
 @pytest.fixture
 def repo_with_review():
     session = SessionLocal()

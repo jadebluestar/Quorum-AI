@@ -31,12 +31,21 @@ class ReviewJob(Base):
     """Mirrors the `review_jobs` table from scripts/init.sql."""
 
     __tablename__ = "review_jobs"
-    __table_args__ = (UniqueConstraint("repository_id", "head_sha", name="uq_review_jobs_repo_head_sha"),)
+    __table_args__ = (
+        UniqueConstraint("repository_id", "head_sha", name="uq_review_jobs_repo_head_sha"),
+        CheckConstraint(
+            "status IN ('queued','draft','running','completed','failed')", name="review_jobs_status_check"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id"))
     pr_number: Mapped[int] = mapped_column(Integer)
     pr_title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Context Oracle (post-launch): the PR's own description, read once per
+    # review by app/agents/context_oracle.py to extract a short "change
+    # intent" — see ARCHITECTURE.md and prompts.py's apply_change_intent().
+    pr_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     head_sha: Mapped[str] = mapped_column(String)
     base_sha: Mapped[str] = mapped_column(String)
     status: Mapped[str] = mapped_column(String, default="queued")
@@ -45,6 +54,10 @@ class ReviewJob(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Merge-time metric (post-launch) — see scripts/init.sql's comment on
+    # these same two columns for why pr_opened_at isn't just created_at.
+    pr_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    pr_merged_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
 class Finding(Base):
@@ -58,7 +71,7 @@ class Finding(Base):
         ),
         CheckConstraint("severity IN ('low','medium','high','critical')", name="findings_severity_check"),
         CheckConstraint(
-            "status IN ('active','merged','superseded','escalated','below_threshold')",
+            "status IN ('active','merged','superseded','escalated','below_threshold','resolved','outdated')",
             name="findings_status_check",
         ),
     )
@@ -93,6 +106,11 @@ class ConflictVerdict(Base):
     """
 
     __tablename__ = "conflict_verdicts"
+    __table_args__ = (
+        CheckConstraint(
+            "human_override_choice IN ('left','right','merged')", name="conflict_verdicts_human_override_choice_check"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     review_job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("review_jobs.id"))
@@ -106,6 +124,13 @@ class ConflictVerdict(Base):
     combined_suggestion: Mapped[str | None] = mapped_column(Text, nullable=True)
     debate_log: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Human-override flow (post-launch) — see scripts/init.sql's comment on
+    # these same columns; app/services/conflict_override.py sets all four
+    # together, in one request, never independently.
+    human_override_choice: Mapped[str | None] = mapped_column(Text, nullable=True)
+    human_override_patch: Mapped[str | None] = mapped_column(Text, nullable=True)
+    human_override_comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    resolved_by_human_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
 class ReviewSignal(Base):
@@ -125,7 +150,7 @@ class ReviewSignal(Base):
     __table_args__ = (
         CheckConstraint("signal_type IN ('accept','reject')", name="review_signals_signal_type_check"),
         CheckConstraint(
-            "reaction_source IN ('reaction','dismissed','apply_suggestion')",
+            "reaction_source IN ('reaction','dismissed','apply_suggestion','human_override')",
             name="review_signals_reaction_source_check",
         ),
     )
@@ -159,3 +184,24 @@ class RepositoryPreferences(Base):
     )
     preference_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class HistoricalPRMetric(Base):
+    """Mirrors the `historical_pr_metrics` table from scripts/init.sql — a
+    "shadow" row per merged PR that has no matching review_jobs row (it
+    merged before this repo was registered with Quorum AI). See
+    app/services/historical_metrics.py for what populates it and
+    app/services/dashboard.py for how it's merged into the merge-time
+    comparison.
+    """
+
+    __tablename__ = "historical_pr_metrics"
+    __table_args__ = (UniqueConstraint("repository_id", "pr_number", name="uq_historical_pr_metrics_repo_pr"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id"))
+    pr_number: Mapped[int] = mapped_column(Integer)
+    pr_opened_at: Mapped[datetime] = mapped_column(nullable=False)
+    pr_merged_at: Mapped[datetime] = mapped_column(nullable=False)
+    has_quorum_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

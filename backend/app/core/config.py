@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     # Redis LLM-response cache TTL (Weekend 4 cost control): keyed by
     # MD5(agent_name, code_chunk), see app/core/cache.py.
     cache_ttl_seconds: int = 7 * 24 * 60 * 60
+    # Draft Detector: how long a draft PR's cached static findings + LLM
+    # payload survive in Redis before "ready for review" has to fall back
+    # to a full re-run (see app/services/draft_cache.py). Longer than the
+    # LLM response cache above on purpose — a draft can realistically sit
+    # for weeks, not just days.
+    draft_cache_ttl_seconds: int = 30 * 24 * 60 * 60
     # Diffs touching fewer than this many lines are routed to the "high"
     # priority Celery queue instead of "normal" — see app/services/priority.py.
     high_priority_max_lines: int = 100

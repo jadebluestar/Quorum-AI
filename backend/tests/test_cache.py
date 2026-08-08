@@ -32,7 +32,11 @@ class CountingLLMClient:
 
 @pytest.fixture(autouse=True)
 def _clear_cache_key():
-    key = cache_key_for_chunk("bug", BUGGY_SOURCE)
+    # Context Oracle (post-launch): the LLM-stage cache key now includes
+    # the change_intent used for that call (see bug_agent.py's
+    # run_llm_stage()) — analyze() with no change_intent argument computes
+    # this exact "|intent=" (empty) suffixed key, not the bare code chunk.
+    key = cache_key_for_chunk("bug", f"{BUGGY_SOURCE}|intent=")
     _get_client().delete(key)
     yield
     _get_client().delete(key)

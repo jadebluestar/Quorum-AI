@@ -5,6 +5,7 @@ app/services/ingestion.py) — so these can be unit-tested without spinning
 up FastAPI.
 """
 
+import statistics
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -12,12 +13,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.github_client import GithubClient
-from app.models.models import ConflictVerdict, Finding, Repository, ReviewJob, ReviewSignal
+from app.models.models import ConflictVerdict, Finding, HistoricalPRMetric, Repository, ReviewJob, ReviewSignal
 from app.services.severity import SEVERITY_RANK
 
 SPARKLINE_DAYS = 14
 ANALYTICS_DAYS = 30
 TOP_CATEGORY_COUNT = 5
+MERGE_TIME_DAYS = 30
 
 
 def _recent_review_counts(session: Session, repository_id: uuid.UUID) -> list[int]:
@@ -124,6 +126,9 @@ def _serialize_conflict(conflict: ConflictVerdict) -> dict:
         "escalate_to_human": conflict.escalate_to_human,
         "combined_suggestion": conflict.combined_suggestion,
         "debate_log": conflict.debate_log,
+        "human_override_choice": conflict.human_override_choice,
+        "human_override_patch": conflict.human_override_patch,
+        "resolved_by_human_at": conflict.resolved_by_human_at.isoformat() if conflict.resolved_by_human_at else None,
     }
 
 
@@ -225,6 +230,96 @@ def _conflict_table(session: Session, repository_id: uuid.UUID) -> list[dict]:
     ]
 
 
+def _merge_time_over_time(session: Session, repository_id: uuid.UUID, days: int = MERGE_TIME_DAYS) -> list[dict]:
+    """CEO's metric (post-launch): average hours from PR open to merge,
+    split by whether Quorum AI actually posted a review on that PR —
+    "reviewed" (posted_finding_count > 0 in latency_breakdown) vs.
+    "not reviewed" (Quorum ran and found nothing to post, was never
+    installed yet, or never saw the PR at all). One point per day,
+    bucketed by merge date; a day with no merges in a bucket is None
+    there (same "gap, not a misleading 0" convention as
+    _acceptance_over_time), not 0 hours.
+
+    Two sources, merged in Python rather than a single SQL UNION — they
+    don't share a column shape (HistoricalPRMetric has no
+    latency_breakdown to derive "reviewed" from; every row in it is
+    "not reviewed" by construction, see app/services/historical_metrics.py)
+    so forcing one query across both would need to fake columns on one
+    side for no real benefit:
+
+    - `review_jobs`: PRs Quorum actually ingested (at least one commit
+      reviewed). Uses each PR's *latest* row (same "one canonical row per
+      PR" convention as _conflict_table) since pr_merged_at is written
+      onto every row for that PR by the webhook's "closed" handler and
+      would otherwise double-count a PR pushed to more than once.
+    - `historical_pr_metrics`: PRs that merged before Quorum AI ever saw
+      them — the pre-Quorum baseline, backfilled once per repo
+      (app/agents/backfill_tasks.py). A pr_number present in both (rare:
+      backfilled, then a *later* commit on that same PR did get a real
+      review) defers to the real review_jobs data, never double-counted.
+    """
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    latest_job_per_pr = (
+        session.query(ReviewJob.pr_number, func.max(ReviewJob.created_at).label("latest_created_at"))
+        .filter(ReviewJob.repository_id == repository_id)
+        .group_by(ReviewJob.pr_number)
+        .subquery()
+    )
+    merged_jobs = (
+        session.query(ReviewJob)
+        .join(
+            latest_job_per_pr,
+            (ReviewJob.pr_number == latest_job_per_pr.c.pr_number)
+            & (ReviewJob.created_at == latest_job_per_pr.c.latest_created_at),
+        )
+        .filter(
+            ReviewJob.repository_id == repository_id,
+            ReviewJob.pr_opened_at.isnot(None),
+            ReviewJob.pr_merged_at.isnot(None),
+            ReviewJob.pr_merged_at >= since,
+        )
+        .all()
+    )
+
+    hours_by_day: dict = {}
+    reviewed_pr_numbers: set[int] = set()
+    for job in merged_jobs:
+        reviewed_pr_numbers.add(job.pr_number)
+        day = job.pr_merged_at.date()
+        hours = (job.pr_merged_at - job.pr_opened_at).total_seconds() / 3600
+        posted_count = (job.latency_breakdown or {}).get("posted_finding_count", 0)
+        bucket = hours_by_day.setdefault(day, {"reviewed": [], "not_reviewed": []})
+        bucket["reviewed" if posted_count else "not_reviewed"].append(hours)
+
+    historical_rows = (
+        session.query(HistoricalPRMetric)
+        .filter(HistoricalPRMetric.repository_id == repository_id, HistoricalPRMetric.pr_merged_at >= since)
+        .all()
+    )
+    for row in historical_rows:
+        if row.pr_number in reviewed_pr_numbers:
+            continue
+        day = row.pr_merged_at.date()
+        hours = (row.pr_merged_at - row.pr_opened_at).total_seconds() / 3600
+        hours_by_day.setdefault(day, {"reviewed": [], "not_reviewed": []})["not_reviewed"].append(hours)
+
+    today = datetime.now(timezone.utc).date()
+    points = []
+    for offset in range(days - 1, -1, -1):
+        day = today - timedelta(days=offset)
+        bucket = hours_by_day.get(day, {"reviewed": [], "not_reviewed": []})
+        points.append(
+            {
+                "date": day.isoformat(),
+                "reviewed_avg_hours": round(statistics.mean(bucket["reviewed"]), 2) if bucket["reviewed"] else None,
+                "not_reviewed_avg_hours": (
+                    round(statistics.mean(bucket["not_reviewed"]), 2) if bucket["not_reviewed"] else None
+                ),
+            }
+        )
+    return points
+
+
 def get_repository_analytics(session: Session, repository_id: uuid.UUID) -> dict | None:
     repository = session.get(Repository, repository_id)
     if repository is None:
@@ -233,6 +328,7 @@ def get_repository_analytics(session: Session, repository_id: uuid.UUID) -> dict
         "repository_id": str(repository.id),
         "full_name": repository.full_name,
         "acceptance_over_time": _acceptance_over_time(session, repository_id),
+        "merge_time_over_time": _merge_time_over_time(session, repository_id),
         "severity_distribution": _severity_distribution(session, repository_id),
         "top_categories": _top_categories(session, repository_id),
         "conflicts": _conflict_table(session, repository_id),

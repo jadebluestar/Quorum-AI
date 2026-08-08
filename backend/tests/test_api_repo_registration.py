@@ -87,6 +87,27 @@ def cleanup_new_repo():
     cleanup.close()
 
 
+class StubTaskDispatcher:
+    def __init__(self):
+        self.calls = []
+
+    def apply_async(self, args=None, queue=None, **kwargs):
+        self.calls.append({"args": args, "queue": queue})
+
+
+@pytest.fixture(autouse=True)
+def _stub_backfill_dispatch(monkeypatch):
+    """register_repository() dispatches backfill_historical_merge_metrics
+    (post-launch) on every successful registration — stubbed here so
+    tests never attempt a real Celery/Redis connection (unreachable from
+    host-run pytest, see backend/.env's comment on REDIS_URL). One
+    dedicated test below asserts the dispatch itself; every other test in
+    this file just needs it to be a no-op."""
+    dispatcher = StubTaskDispatcher()
+    monkeypatch.setattr("app.services.repo_registration.backfill_historical_merge_metrics", dispatcher)
+    return dispatcher
+
+
 def test_add_repository_requires_auth():
     response = client.post("/api/repositories", json=NEW_REPO_BODY)
     assert response.status_code == 401
@@ -163,3 +184,14 @@ def test_add_repository_is_idempotent_via_upsert(cleanup_new_repo, monkeypatch):
     count = session.query(Repository).filter_by(github_repo_id=NEW_REPO_BODY["github_repo_id"]).count()
     assert count == 1
     session.close()
+
+
+def test_add_repository_dispatches_historical_merge_metrics_backfill(cleanup_new_repo, monkeypatch, _stub_backfill_dispatch):
+    monkeypatch.setattr(settings, "backend_url", "http://localhost:8000")
+
+    response = client.post("/api/repositories", headers=_auth_headers(), json=NEW_REPO_BODY)
+
+    assert response.status_code == 200
+    repository_id = response.json()["repository"]["id"]
+    assert len(_stub_backfill_dispatch.calls) == 1
+    assert _stub_backfill_dispatch.calls[0]["args"] == [repository_id]

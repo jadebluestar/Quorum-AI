@@ -42,16 +42,35 @@ def _make_agent_node(agent_factory: AgentFactory):
         name = getattr(agent, "agent_name", agent.__class__.__name__)
         start = time.monotonic()
         findings = []
+        change_intent = state.get("change_intent")
+        # Draft Detector (post-launch): resuming from a draft's cached
+        # static pass runs only run_llm_stage() over the cached pairs —
+        # the static tools already ran while this PR was still a draft
+        # (app.agents.tasks.run_draft_static_pass), so nothing here
+        # re-chunks `state["contexts"]` or calls analyze() from scratch.
+        cached_pairs = (state.get("cached_llm_pairs") or {}).get(name)
         try:
-            for context in state["contexts"]:
-                for sub_context in split_context_by_function(context):
+            if cached_pairs is not None:
+                for pair in cached_pairs:
                     try:
-                        findings.extend(await agent.analyze(sub_context))
+                        findings.extend(
+                            await agent.run_llm_stage(pair["context"], pair["llm_payload"], change_intent)
+                        )
                     except Exception:
                         logger.exception(
-                            "agent raised during analyze(), skipping this chunk",
-                            extra={"agent_name": name, "file_path": sub_context.get("file_path")},
+                            "agent raised during run_llm_stage(), skipping this cached chunk",
+                            extra={"agent_name": name, "file_path": pair["context"].get("file_path")},
                         )
+            else:
+                for context in state["contexts"]:
+                    for sub_context in split_context_by_function(context):
+                        try:
+                            findings.extend(await agent.analyze(sub_context, change_intent))
+                        except Exception:
+                            logger.exception(
+                                "agent raised during analyze(), skipping this chunk",
+                                extra={"agent_name": name, "file_path": sub_context.get("file_path")},
+                            )
         finally:
             if getattr(agent, "llm_client", None) is not None:
                 await agent.llm_client.aclose()
@@ -192,11 +211,15 @@ class Orchestrator:
         known_test_names: frozenset[str] = frozenset(),
         category_weights: dict[str, float] | None = None,
         severity_thresholds: dict[str, str] | None = None,
+        cached_llm_pairs: dict[str, list[dict]] | None = None,
+        change_intent: str | None = None,
     ) -> AgentState:
         return await self._graph.ainvoke(
             {
                 "contexts": contexts,
                 "known_test_names": known_test_names,
+                "cached_llm_pairs": cached_llm_pairs,
+                "change_intent": change_intent,
                 "category_weights": category_weights or DEFAULT_CATEGORY_WEIGHTS,
                 "severity_thresholds": severity_thresholds or {},
                 "findings": [],

@@ -46,8 +46,20 @@ class StubBugAgent:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def analyze(self, context):
+    async def analyze(self, context, change_intent=None):
         return []
+
+
+class NoOpContextOracle:
+    """Stands in for the real Context Oracle (app/agents/context_oracle.py)
+    so this test never makes a real LLM call for change-intent
+    extraction."""
+
+    def __init__(self, *args, **kwargs):
+        self.llm_client = None
+
+    async def extract_change_intent(self, pr_title, pr_description):
+        return None
 
 
 class StubLLMClient:
@@ -116,6 +128,7 @@ def review_job():
 async def test_known_sql_injection_pr_produces_cvss_scored_finding_and_gets_posted(review_job, monkeypatch):
     monkeypatch.setattr("app.orchestrator.graph.BugAgentV0", StubBugAgent)
     monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", SecurityAgentRealStaticStubbedLLM)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
     github_client = StubGithubClient()
     monkeypatch.setattr("app.agents.tasks.GithubClient", lambda: github_client)
 

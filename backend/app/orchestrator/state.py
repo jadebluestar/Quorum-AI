@@ -23,6 +23,20 @@ class AgentState(TypedDict):
 
     contexts: list[dict]
     known_test_names: frozenset[str]
+    # Draft Detector (post-launch): when resuming a draft PR at "ready for
+    # review", each agent node runs ONLY its cached (context, llm_payload)
+    # pairs via run_llm_stage() instead of looping `contexts` through
+    # analyze() from scratch — see app/agents/tasks.py's
+    # run_llm_stage_from_draft_cache and _make_agent_node's branch on this
+    # field. None (the normal cold-start path) or a key simply absent for
+    # a given agent both mean "nothing cached, run the full agent."
+    cached_llm_pairs: dict[str, list[dict]] | None
+    # Context Oracle (post-launch): the PR-wide "change intent" extracted
+    # once per review (app/agents/context_oracle.py), threaded into every
+    # agent node's analyze()/run_llm_stage() call — see
+    # prompts.py's apply_change_intent(). None for a PR with no useful
+    # title/description, or before the Context Oracle has ever run.
+    change_intent: str | None
     category_weights: dict[str, float]
     # Weekend 13's Learning Agent-adapted per-category floor (falls back to
     # "low"/no filtering for any category without an entry) — read here,

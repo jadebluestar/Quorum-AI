@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -11,6 +12,19 @@ from app.services.context_assembler import assemble_context
 from app.services.diff_chunker import chunk_diff
 
 logger = logging.getLogger("quorum.ingestion")
+
+
+def parse_github_timestamp(value: str | None) -> datetime | None:
+    """GitHub's REST API returns timestamps as ISO-8601 with a trailing
+    "Z" (e.g. "2026-01-01T00:00:00Z") — datetime.fromisoformat doesn't
+    accept that suffix on Python <3.11, so it's normalized to the
+    "+00:00" form fromisoformat has always accepted. Used for
+    pull_request.created_at (app/agents/tasks.py's merge-time metric) and
+    .merged_at (app/routers/webhook.py's "closed" handler).
+    """
+    if not value:
+        return None
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def upsert_repository(
@@ -42,6 +56,8 @@ def enqueue_review_job(
     repository_id,
     pr_number: int,
     pr_title: str | None,
+    pr_description: str | None = None,
+    pr_opened_at: datetime | None = None,
     head_sha: str,
     base_sha: str,
 ) -> ReviewJob:
@@ -54,6 +70,8 @@ def enqueue_review_job(
             repository_id=repository_id,
             pr_number=pr_number,
             pr_title=pr_title,
+            pr_description=pr_description,
+            pr_opened_at=pr_opened_at,
             head_sha=head_sha,
             base_sha=base_sha,
             status="queued",
@@ -134,6 +152,8 @@ async def ingest_pull_request(
         repository_id=repository.id,
         pr_number=pr_number,
         pr_title=pr.get("title"),
+        pr_description=pr.get("body"),
+        pr_opened_at=parse_github_timestamp(pr.get("created_at")),
         head_sha=head_sha,
         base_sha=pr["base"]["sha"],
     )
