@@ -1,0 +1,78 @@
+# Production overlay (Weekend 15) — merge with the base compose file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# What changes from the dev setup in docker-compose.yml:
+#   - api/worker/beat/frontend no longer bind-mount source (baked into the
+#     image at build time, no hot reload) and api/postgres/redis no longer
+#     publish host ports directly — only `nginx` is reachable from outside.
+#   - `frontend` builds the production Dockerfile (static nginx-served
+#     bundle) instead of Dockerfile.dev's Vite dev server.
+#   - A new `nginx` service terminates TLS and reverse-proxies everything
+#     (see nginx/templates/default.conf.template); `certbot` renews the
+#     Let's Encrypt certificate that issues.
+#
+# Real deployment (a live VPS + domain + GitHub webhook registration) was
+# not possible in this sandboxed environment — see ARCHITECTURE.md §5n and
+# TASKS.md's W15 entry for exactly what is and isn't verified here.
+
+services:
+  api:
+    ports: !reset []
+    volumes: !reset []
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-quorum}:${POSTGRES_PASSWORD:-quorum}@postgres:5432/${POSTGRES_DB:-quorum}
+      REDIS_URL: redis://redis:6379/0
+      FRONTEND_URL: https://${DOMAIN}
+      BACKEND_URL: https://${DOMAIN}
+
+  worker:
+    volumes: !reset []
+
+  beat:
+    volumes: !reset []
+
+  postgres:
+    ports: !reset []
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    volumes: !reset []
+    environment: !reset {}
+    ports: !reset []
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+      - frontend
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      # Bind mounts, not named volumes, on purpose — scripts/init-letsencrypt.sh
+      # writes to these same host paths directly via plain `docker run -v`
+      # (outside compose, before nginx's first start), so both it and this
+      # service need to agree on an actual host path, not a compose-project-
+      # scoped named volume the script would never resolve to the same place.
+      - ./certbot-data/conf:/etc/letsencrypt
+      - ./certbot-data/www:/var/www/certbot
+
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    volumes:
+      - ./certbot-data/conf:/etc/letsencrypt
+      - ./certbot-data/www:/var/www/certbot
+    # Renewal check twice a day, certbot's own recommended cadence — a
+    # no-op unless the cert is within its renewal window. First issuance
+    # is scripts/init-letsencrypt.sh's job, not this loop's (it needs
+    # nginx already serving the ACME challenge path over plain HTTP,
+    # which isn't true yet on a completely fresh deployment).
+    entrypoint: >
+      sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot; sleep 12h & wait $${!}; done"

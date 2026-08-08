@@ -1,0 +1,74 @@
+# Reverse proxy + SSL termination (Weekend 15). This file is a *template*:
+# the nginx:alpine image's entrypoint runs envsubst over every file in
+# /etc/nginx/templates/*.template at container start, writing the result to
+# /etc/nginx/conf.d/ — only variables actually present in the container's
+# environment get substituted (nginx's own runtime variables like $host
+# below are never set as container env vars, so they pass through
+# untouched; see docker-compose.prod.yml's `environment:` for what's real).
+#
+# ${DOMAIN} must match the domain the GitHub webhook and GitHub OAuth App
+# are registered against, and scripts/init-letsencrypt.sh's argument.
+
+server {
+    listen 80;
+    server_name ${DOMAIN};
+
+    # Required for both the first certbot issuance and every renewal —
+    # never redirect this path, or ACME HTTP-01 validation fails.
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name ${DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # GitHub webhook deliveries — server-to-server, no browser involved.
+    location /webhook/ {
+        proxy_pass http://api:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # GitHub OAuth login/callback + JWT-protected /api/* (app/routers/auth.py, api.py).
+    location /auth/ {
+        proxy_pass http://api:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /api/ {
+        proxy_pass http://api:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Prometheus scrape target (app/routers/metrics.py) — firewall this at
+    # the network level in a real deployment (e.g. only allow the
+    # Prometheus server's IP); nginx alone doesn't do that here.
+    location /metrics {
+        proxy_pass http://api:8000;
+        proxy_set_header Host $host;
+    }
+
+    # Everything else: the React production build (frontend/Dockerfile),
+    # client-side routing handled by that container's own nginx config.
+    location / {
+        proxy_pass http://frontend:80;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

@@ -1,0 +1,202 @@
+[
+  {
+    "id": "d4j_01_off_by_one_loop",
+    "description": "range(len(items) - 1) drops the last element",
+    "file_path": "billing.py",
+    "source": "def sum_prices(items):\n    total = 0\n    for i in range(len(items) - 1):\n        total += items[i].price\n    return total\n",
+    "expected": {
+      "category": "BUG",
+      "line": 3
+    }
+  },
+  {
+    "id": "d4j_02_wrong_comparison_operator",
+    "description": "<= instead of < treats the boundary value as out of range",
+    "file_path": "validation.py",
+    "source": "def is_valid_age(age):\n    if age <= 0:\n        return False\n    return age <= 150\n",
+    "expected": {
+      "category": "BUG",
+      "line": 3
+    }
+  },
+  {
+    "id": "d4j_03_inverted_boolean",
+    "description": "condition is inverted, taking the wrong branch",
+    "file_path": "auth.py",
+    "source": "def check_access(user):\n    is_blocked = user.is_banned\n    if is_blocked:\n        return True\n    return False\n",
+    "expected": {
+      "category": "BUG",
+      "line": 3
+    }
+  },
+  {
+    "id": "d4j_04_mutable_default_argument",
+    "description": "classic Python mutable-default-argument bug: list is shared across calls",
+    "file_path": "cart.py",
+    "source": "def add_item(item, items=[]):\n    items.append(item)\n    return items\n",
+    "expected": {
+      "category": "BUG",
+      "line": 1
+    }
+  },
+  {
+    "id": "d4j_05_incorrect_accumulator_init",
+    "description": "accumulator initialized to 1 instead of 0 before a sum",
+    "file_path": "stats.py",
+    "source": "def total_quantity(items):\n    total = 1\n    for item in items:\n        total += item.quantity\n    return total\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_06_wrong_variable_used",
+    "description": "copy-paste bug: returns b instead of the computed result a",
+    "file_path": "math_utils.py",
+    "source": "def average(values):\n    a = sum(values) / len(values)\n    b = len(values)\n    return b\n",
+    "expected": {
+      "category": "BUG",
+      "line": 4
+    }
+  },
+  {
+    "id": "d4j_07_floating_point_equality",
+    "description": "exact float equality instead of a tolerance comparison",
+    "file_path": "geometry.py",
+    "source": "def is_right_angle(degrees):\n    if degrees == 90.0:\n        return True\n    return False\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_08_list_index_off_by_one",
+    "description": "indexes one past the end of the list",
+    "file_path": "queue_utils.py",
+    "source": "def last_item(items):\n    return items[len(items)]\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_09_incorrect_string_format",
+    "description": "format args swapped, producing a misleading message",
+    "file_path": "reporting.py",
+    "source": "def format_summary(count, total):\n    return \"%s items, %s total\" % (total, count)\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_10_missing_empty_list_check",
+    "description": "divides by len(items) without guarding against an empty list",
+    "file_path": "analytics.py",
+    "source": "def average_price(items):\n    total = sum(i.price for i in items)\n    return total / len(items)\n",
+    "expected": {
+      "category": "BUG",
+      "line": 3
+    }
+  },
+  {
+    "id": "d4j_11_integer_division_truncation",
+    "description": "// truncates instead of computing a real average",
+    "file_path": "billing.py",
+    "source": "def average_price(total, count):\n    return total // count\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_12_wrong_boolean_short_circuit",
+    "description": "or should be and: a banned user with an empty cart can still check out",
+    "file_path": "checkout.py",
+    "source": "def can_checkout(cart_has_items, user_is_banned):\n    return cart_has_items or not user_is_banned\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_13_binary_search_midpoint_bug",
+    "description": "low = mid should be low = mid + 1, or this can loop forever",
+    "file_path": "search.py",
+    "source": "def find_index(sorted_list, target):\n    low, high = 0, len(sorted_list)\n    while low < high:\n        mid = (low + high) // 2\n        if sorted_list[mid] == target:\n            return mid\n        elif sorted_list[mid] < target:\n            low = mid\n        else:\n            high = mid\n    return -1\n",
+    "expected": {
+      "category": "BUG",
+      "line": 8
+    }
+  },
+  {
+    "id": "d4j_14_reversed_sort_order",
+    "description": "missing reverse=True returns worst sellers, not top sellers",
+    "file_path": "analytics.py",
+    "source": "def top_sellers(products):\n    return sorted(products, key=lambda p: p.sales)[:5]\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_15_is_instead_of_equality",
+    "description": "'is 0' is identity comparison, not value equality -- undefined behavior outside CPython's small-int cache",
+    "file_path": "pricing.py",
+    "source": "def is_free_item(price):\n    return price is 0\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_16_early_return_missing_default",
+    "description": "no fallback return -- an unrecognized tier returns None instead of a default rate",
+    "file_path": "discounts.py",
+    "source": "def get_discount_rate(tier):\n    if tier == \"gold\":\n        return 0.2\n    if tier == \"silver\":\n        return 0.1\n",
+    "expected": {
+      "category": "BUG",
+      "line": 5
+    }
+  },
+  {
+    "id": "d4j_17_loop_variable_shadows_parameter",
+    "description": "the loop variable 'discount' shadows the discount-rate parameter, so the rate is never applied",
+    "file_path": "cart.py",
+    "source": "def apply_discounts(items, discount):\n    for discount in items:\n        discount.price *= 0.9\n    return items\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_18_off_by_one_string_slice",
+    "description": "s[:len(s)] is a no-op copy; should be s[:-1] to actually remove the last character",
+    "file_path": "formatting.py",
+    "source": "def remove_last_char(s):\n    return s[:len(s)]\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_19_inverted_modulo_check",
+    "description": "n % 2 == 1 is the odd check; is_even is inverted",
+    "file_path": "inventory.py",
+    "source": "def is_even(n):\n    return n % 2 == 1\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  },
+  {
+    "id": "d4j_20_partial_list_merge",
+    "description": "cart_b[:1] only keeps the first item of the second cart instead of merging all of it",
+    "file_path": "cart.py",
+    "source": "def merge_carts(cart_a, cart_b):\n    return cart_a + cart_b[:1]\n",
+    "expected": {
+      "category": "BUG",
+      "line": 2
+    }
+  }
+]

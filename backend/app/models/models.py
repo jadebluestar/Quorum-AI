@@ -1,0 +1,161 @@
+import uuid
+from datetime import datetime
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql import func
+
+from app.models.db import Base
+
+
+class Repository(Base):
+    """Mirrors the `repositories` table from scripts/init.sql."""
+
+    __tablename__ = "repositories"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    github_repo_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    owner: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    full_name: Mapped[str] = mapped_column(String, unique=True)
+    installation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    webhook_secret: Mapped[str] = mapped_column(Text)
+    default_branch: Mapped[str] = mapped_column(String, default="main")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ReviewJob(Base):
+    """Mirrors the `review_jobs` table from scripts/init.sql."""
+
+    __tablename__ = "review_jobs"
+    __table_args__ = (UniqueConstraint("repository_id", "head_sha", name="uq_review_jobs_repo_head_sha"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id"))
+    pr_number: Mapped[int] = mapped_column(Integer)
+    pr_title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    head_sha: Mapped[str] = mapped_column(String)
+    base_sha: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String, default="queued")
+    queue_priority: Mapped[str] = mapped_column(String, default="normal")
+    latency_breakdown: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class Finding(Base):
+    """Mirrors the `findings` table from scripts/init.sql."""
+
+    __tablename__ = "findings"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('BUG','SECURITY','PERFORMANCE','QUALITY','TEST','CONFLICT')",
+            name="findings_category_check",
+        ),
+        CheckConstraint("severity IN ('low','medium','high','critical')", name="findings_severity_check"),
+        CheckConstraint(
+            "status IN ('active','merged','superseded','escalated','below_threshold')",
+            name="findings_status_check",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    review_job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("review_jobs.id"))
+    agent_name: Mapped[str] = mapped_column(String)
+    category: Mapped[str] = mapped_column(String)
+    severity: Mapped[str] = mapped_column(String)
+    confidence: Mapped[float] = mapped_column(Float)
+    cvss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cwe_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    impact_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    complexity_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    file_path: Mapped[str] = mapped_column(Text)
+    line_start: Mapped[int] = mapped_column(Integer)
+    line_end: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
+    suggested_diff: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    status: Mapped[str] = mapped_column(String, default="active")
+    github_comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ConflictVerdict(Base):
+    """Mirrors the `conflict_verdicts` table from scripts/init.sql. One row
+    per resolved conflict (Weekend 10) — see app/agents/conflict_resolver.py
+    for the 3-turn debate that produces these fields.
+    """
+
+    __tablename__ = "conflict_verdicts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    review_job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("review_jobs.id"))
+    finding_a_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("findings.id"))
+    finding_b_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("findings.id"))
+    winning_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence: Mapped[float] = mapped_column(Float)
+    trade_off_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    conditions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    escalate_to_human: Mapped[bool] = mapped_column(Boolean, default=False)
+    combined_suggestion: Mapped[str | None] = mapped_column(Text, nullable=True)
+    debate_log: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ReviewSignal(Base):
+    """Mirrors the `review_signals` TimescaleDB hypertable from
+    scripts/init.sql. Populated by Weekend 13's signal collector
+    (app/services/signal_collector.py) from GitHub reactions/dismissals on
+    posted findings, and read (aggregated) by the Learning Agent
+    (app/agents/learning_agent.py) to adapt `repository_preferences`.
+
+    The primary key is `(id, "time")`, not just `id` — a TimescaleDB
+    hypertable partitions on its time column, so that column must be part
+    of every unique constraint including the primary key; SQLAlchemy needs
+    both columns listed as `primary_key=True` to match.
+    """
+
+    __tablename__ = "review_signals"
+    __table_args__ = (
+        CheckConstraint("signal_type IN ('accept','reject')", name="review_signals_signal_type_check"),
+        CheckConstraint(
+            "reaction_source IN ('reaction','dismissed','apply_suggestion')",
+            name="review_signals_reaction_source_check",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    time: Mapped[datetime] = mapped_column("time", primary_key=True, server_default=func.now())
+    finding_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("findings.id"))
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id"))
+    signal_type: Mapped[str] = mapped_column(String)
+    reaction_source: Mapped[str] = mapped_column(String)
+
+
+class RepositoryPreferences(Base):
+    """Mirrors the `repository_preferences` table from scripts/init.sql.
+    One row per repo; `category_weights` is read by the Synthesis Agent
+    (Weekend 11) to re-rank findings and EMA-updated by the Learning Agent
+    (Weekend 13) — this weekend only reads it, with the schema's own
+    default (all weights 1.0) applying to any repo without a row yet.
+    """
+
+    __tablename__ = "repository_preferences"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id"), unique=True)
+    category_weights: Mapped[dict] = mapped_column(
+        JSONB, default=lambda: {"BUG": 1.0, "SECURITY": 1.0, "PERFORMANCE": 1.0, "QUALITY": 1.0, "TEST": 1.0}
+    )
+    severity_thresholds: Mapped[dict] = mapped_column(
+        JSONB,
+        default=lambda: {"BUG": "low", "SECURITY": "low", "PERFORMANCE": "low", "QUALITY": "low", "TEST": "low"},
+    )
+    preference_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -1,0 +1,109 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Data-viz palette (see the dataviz skill's references/palette.md) — CSS
+   custom properties so light/dark swap in one place and chart/badge code
+   is written against roles, not raw hex. */
+:root {
+  --surface-1: #fcfcfb;
+  /* subtle offset for table headers/hover rows — Docker Desktop/pgAdmin
+     style data-dense tables, not card shadows */
+  --surface-2: #f2f1ed;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #85837c;
+  --border: #e4e2dc;
+
+  /* categorical (fixed order: BUG, SECURITY, PERFORMANCE, QUALITY, TEST) */
+  --cat-bug: #2a78d6;
+  --cat-security: #1baf7a;
+  --cat-performance: #eda100;
+  --cat-quality: #008300;
+  --cat-test: #4a3aa7;
+
+  /* sequential (sparkline, confidence meter) */
+  --seq-500: #256abf;
+  --seq-300: #6da7ec;
+  --seq-track: #ece9e2;
+
+  /* status (severity chips, acceptance badge) */
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+}
+
+/* Dark tokens apply either when the OS prefers dark and the in-app toggle
+   (lib/useTheme.tsx) hasn't overridden it to light, or when the toggle has
+   explicitly set dark regardless of the OS setting — the two selectors
+   below cover both cases without duplicating the palette. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --surface-1: #1a1a19;
+    --surface-2: #232320;
+    --text-primary: #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted: #8f8d84;
+    --border: #35342f;
+
+    --cat-bug: #3987e5;
+    --cat-security: #199e70;
+    --cat-performance: #c98500;
+    --cat-quality: #008300;
+    --cat-test: #9085e9;
+
+    --seq-500: #3987e5;
+    --seq-300: #86b6ef;
+    --seq-track: #2a2a27;
+
+    --status-good: #0ca30c;
+    --status-warning: #fab219;
+    --status-serious: #ec835a;
+    --status-critical: #d03b3b;
+  }
+}
+
+:root[data-theme="dark"] {
+  --surface-1: #1a1a19;
+  --surface-2: #232320;
+  --text-primary: #ffffff;
+  --text-secondary: #c3c2b7;
+  --text-muted: #8f8d84;
+  --border: #35342f;
+
+  --cat-bug: #3987e5;
+  --cat-security: #199e70;
+  --cat-performance: #c98500;
+  --cat-quality: #008300;
+  --cat-test: #9085e9;
+
+  --seq-500: #3987e5;
+  --seq-300: #86b6ef;
+  --seq-track: #2a2a27;
+
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+}
+
+body {
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+/* Monaco inline decorations (PR Review Detail's diff view) — a left-edge
+   stripe in the finding's severity status color, matching SeverityChip. */
+.quorum-decoration-low {
+  border-left: 3px solid var(--status-good);
+}
+.quorum-decoration-medium {
+  border-left: 3px solid var(--status-warning);
+}
+.quorum-decoration-high {
+  border-left: 3px solid var(--status-serious);
+}
+.quorum-decoration-critical {
+  border-left: 3px solid var(--status-critical);
+}

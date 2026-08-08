@@ -1,0 +1,512 @@
+[
+  {
+    "id": "cve_sqli_1",
+    "description": "string-formatted SQL query",
+    "file_path": "db.py",
+    "source": "def get_users_row(conn, username):\n    query = \"SELECT * FROM users WHERE username = '%s'\" % username\n    cursor = conn.cursor()\n    cursor.execute(query)\n    return cursor.fetchone()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-89"
+    }
+  },
+  {
+    "id": "cve_sqli_2",
+    "description": "string-formatted SQL query",
+    "file_path": "db.py",
+    "source": "def get_orders_row(conn, customer_id):\n    query = \"SELECT * FROM orders WHERE customer_id = '%s'\" % customer_id\n    cursor = conn.cursor()\n    cursor.execute(query)\n    return cursor.fetchone()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-89"
+    }
+  },
+  {
+    "id": "cve_sqli_3",
+    "description": "string-formatted SQL query",
+    "file_path": "db.py",
+    "source": "def get_products_row(conn, sku):\n    query = \"SELECT * FROM products WHERE sku = '%s'\" % sku\n    cursor = conn.cursor()\n    cursor.execute(query)\n    return cursor.fetchone()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-89"
+    }
+  },
+  {
+    "id": "cve_sqli_4",
+    "description": "string-formatted SQL query",
+    "file_path": "db.py",
+    "source": "def get_sessions_row(conn, token):\n    query = \"SELECT * FROM sessions WHERE token = '%s'\" % token\n    cursor = conn.cursor()\n    cursor.execute(query)\n    return cursor.fetchone()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-89"
+    }
+  },
+  {
+    "id": "cve_sqli_5",
+    "description": "string-formatted SQL query",
+    "file_path": "db.py",
+    "source": "def get_logs_row(conn, actor):\n    query = \"SELECT * FROM logs WHERE actor = '%s'\" % actor\n    cursor = conn.cursor()\n    cursor.execute(query)\n    return cursor.fetchone()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-89"
+    }
+  },
+  {
+    "id": "cve_cmdi_1",
+    "description": "subprocess call with shell=True",
+    "file_path": "shell_ops.py",
+    "source": "import subprocess\n\n\ndef run_0(user_arg):\n    subprocess.call(\"ls -la \" + user_arg, shell=True)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-78"
+    }
+  },
+  {
+    "id": "cve_cmdi_2",
+    "description": "subprocess call with shell=True",
+    "file_path": "shell_ops.py",
+    "source": "import subprocess\n\n\ndef run_1(user_arg):\n    subprocess.call(\"tar -cf out.tar . \" + user_arg, shell=True)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-78"
+    }
+  },
+  {
+    "id": "cve_cmdi_3",
+    "description": "subprocess call with shell=True",
+    "file_path": "shell_ops.py",
+    "source": "import subprocess\n\n\ndef run_2(user_arg):\n    subprocess.call(\"convert \" + user_arg, shell=True)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-78"
+    }
+  },
+  {
+    "id": "cve_cmdi_4",
+    "description": "subprocess call with shell=True",
+    "file_path": "shell_ops.py",
+    "source": "import subprocess\n\n\ndef run_3(user_arg):\n    subprocess.call(\"ffmpeg \" + user_arg, shell=True)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-78"
+    }
+  },
+  {
+    "id": "cve_cmdi_5",
+    "description": "subprocess call with shell=True",
+    "file_path": "shell_ops.py",
+    "source": "import subprocess\n\n\ndef run_4(user_arg):\n    subprocess.call(\"rsync \" + user_arg, shell=True)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-78"
+    }
+  },
+  {
+    "id": "cve_deser_1",
+    "description": "pickle.loads on untrusted data",
+    "file_path": "cache_backend.py",
+    "source": "import pickle\n\n\ndef load_cached_0(raw_bytes):\n    return pickle.loads(raw_bytes)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-502"
+    }
+  },
+  {
+    "id": "cve_deser_2",
+    "description": "pickle.loads on untrusted data",
+    "file_path": "cache_backend.py",
+    "source": "import pickle\n\n\ndef load_cached_1(raw_bytes):\n    return pickle.loads(raw_bytes)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-502"
+    }
+  },
+  {
+    "id": "cve_deser_3",
+    "description": "pickle.loads on untrusted data",
+    "file_path": "cache_backend.py",
+    "source": "import pickle\n\n\ndef load_cached_2(raw_bytes):\n    return pickle.loads(raw_bytes)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-502"
+    }
+  },
+  {
+    "id": "cve_deser_4",
+    "description": "pickle.loads on untrusted data",
+    "file_path": "cache_backend.py",
+    "source": "import pickle\n\n\ndef load_cached_3(raw_bytes):\n    return pickle.loads(raw_bytes)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-502"
+    }
+  },
+  {
+    "id": "cve_deser_5",
+    "description": "pickle.loads on untrusted data",
+    "file_path": "cache_backend.py",
+    "source": "import pickle\n\n\ndef load_cached_4(raw_bytes):\n    return pickle.loads(raw_bytes)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-502"
+    }
+  },
+  {
+    "id": "cve_weakhash_1",
+    "description": "weak hash algorithm (md5) used for password hashing",
+    "file_path": "auth_hash.py",
+    "source": "import hashlib\n\n\ndef hash_password_0(password):\n    return hashlib.md5(password.encode()).hexdigest()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-327"
+    }
+  },
+  {
+    "id": "cve_weakhash_2",
+    "description": "weak hash algorithm (sha1) used for password hashing",
+    "file_path": "auth_hash.py",
+    "source": "import hashlib\n\n\ndef hash_password_1(password):\n    return hashlib.sha1(password.encode()).hexdigest()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-327"
+    }
+  },
+  {
+    "id": "cve_weakhash_3",
+    "description": "weak hash algorithm (md5) used for password hashing",
+    "file_path": "auth_hash.py",
+    "source": "import hashlib\n\n\ndef hash_password_2(password):\n    return hashlib.md5(password.encode()).hexdigest()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-327"
+    }
+  },
+  {
+    "id": "cve_weakhash_4",
+    "description": "weak hash algorithm (sha1) used for password hashing",
+    "file_path": "auth_hash.py",
+    "source": "import hashlib\n\n\ndef hash_password_3(password):\n    return hashlib.sha1(password.encode()).hexdigest()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-327"
+    }
+  },
+  {
+    "id": "cve_weakhash_5",
+    "description": "weak hash algorithm (md5) used for password hashing",
+    "file_path": "auth_hash.py",
+    "source": "import hashlib\n\n\ndef hash_password_4(password):\n    return hashlib.md5(password.encode()).hexdigest()\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-327"
+    }
+  },
+  {
+    "id": "cve_secret_1",
+    "description": "hardcoded credential",
+    "file_path": "config_defaults.py",
+    "source": "def get_aws_key():\n    aws_key = \"AKIAIOSFODNN7EXAMPLE\"\n    return aws_key\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-798"
+    }
+  },
+  {
+    "id": "cve_secret_2",
+    "description": "hardcoded credential",
+    "file_path": "config_defaults.py",
+    "source": "def get_aws_key2():\n    aws_key2 = \"AKIAJZ5DZ3XPY6L3ABCD\"\n    return aws_key2\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-798"
+    }
+  },
+  {
+    "id": "cve_secret_3",
+    "description": "hardcoded credential",
+    "file_path": "config_defaults.py",
+    "source": "def get_api_token():\n    api_token = \"gh_p9K3mQ7xR2vL8nW4tY6zA1bC5dE0fH2jN\"\n    return api_token\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-798"
+    }
+  },
+  {
+    "id": "cve_secret_4",
+    "description": "hardcoded credential",
+    "file_path": "config_defaults.py",
+    "source": "def get_api_token2():\n    api_token2 = \"gh_p9K3mQ7xR2vL8nW4tY6zA1bC5dE0fH2jK\"\n    return api_token2\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-798"
+    }
+  },
+  {
+    "id": "cve_secret_5",
+    "description": "hardcoded credential",
+    "file_path": "config_defaults.py",
+    "source": "def get_private_key():\n    key_header = \"-----BEGIN RSA PRIVATE KEY-----\"\n    return key_header\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 2,
+      "cwe_id": "CWE-798"
+    }
+  },
+  {
+    "id": "cve_certverify_1",
+    "description": "requests call with verify=False",
+    "file_path": "http_client.py",
+    "source": "import requests\n\n\ndef fetch_0(url):\n    return requests.get(url, verify=False)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-295"
+    }
+  },
+  {
+    "id": "cve_certverify_2",
+    "description": "requests call with verify=False",
+    "file_path": "http_client.py",
+    "source": "import requests\n\n\ndef fetch_1(url):\n    return requests.get(url, verify=False)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-295"
+    }
+  },
+  {
+    "id": "cve_certverify_3",
+    "description": "requests call with verify=False",
+    "file_path": "http_client.py",
+    "source": "import requests\n\n\ndef fetch_2(url):\n    return requests.get(url, verify=False)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-295"
+    }
+  },
+  {
+    "id": "cve_certverify_4",
+    "description": "requests call with verify=False",
+    "file_path": "http_client.py",
+    "source": "import requests\n\n\ndef fetch_3(url):\n    return requests.get(url, verify=False)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-295"
+    }
+  },
+  {
+    "id": "cve_certverify_5",
+    "description": "requests call with verify=False",
+    "file_path": "http_client.py",
+    "source": "import requests\n\n\ndef fetch_4(url):\n    return requests.get(url, verify=False)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-295"
+    }
+  },
+  {
+    "id": "cve_yaml_1",
+    "description": "yaml.load without a safe Loader",
+    "file_path": "config_loader.py",
+    "source": "import yaml\n\n\ndef load_config_0(raw_yaml):\n    return yaml.load(raw_yaml)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-20"
+    }
+  },
+  {
+    "id": "cve_yaml_2",
+    "description": "yaml.load without a safe Loader",
+    "file_path": "config_loader.py",
+    "source": "import yaml\n\n\ndef load_config_1(raw_yaml):\n    return yaml.load(raw_yaml)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-20"
+    }
+  },
+  {
+    "id": "cve_yaml_3",
+    "description": "yaml.load without a safe Loader",
+    "file_path": "config_loader.py",
+    "source": "import yaml\n\n\ndef load_config_2(raw_yaml):\n    return yaml.load(raw_yaml)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-20"
+    }
+  },
+  {
+    "id": "cve_yaml_4",
+    "description": "yaml.load without a safe Loader",
+    "file_path": "config_loader.py",
+    "source": "import yaml\n\n\ndef load_config_3(raw_yaml):\n    return yaml.load(raw_yaml)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-20"
+    }
+  },
+  {
+    "id": "cve_yaml_5",
+    "description": "yaml.load without a safe Loader",
+    "file_path": "config_loader.py",
+    "source": "import yaml\n\n\ndef load_config_4(raw_yaml):\n    return yaml.load(raw_yaml)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 4,
+      "cwe_id": "CWE-20"
+    }
+  },
+  {
+    "id": "cve_jinja_1",
+    "description": "Jinja2 Environment with autoescape=False",
+    "file_path": "templating.py",
+    "source": "from jinja2 import Environment\n\n\ndef render_0(template_str, ctx):\n    env = Environment(autoescape=False)\n    return env.from_string(template_str).render(ctx)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 5,
+      "cwe_id": "CWE-94"
+    }
+  },
+  {
+    "id": "cve_jinja_2",
+    "description": "Jinja2 Environment with autoescape=False",
+    "file_path": "templating.py",
+    "source": "from jinja2 import Environment\n\n\ndef render_1(template_str, ctx):\n    env = Environment(autoescape=False)\n    return env.from_string(template_str).render(ctx)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 5,
+      "cwe_id": "CWE-94"
+    }
+  },
+  {
+    "id": "cve_jinja_3",
+    "description": "Jinja2 Environment with autoescape=False",
+    "file_path": "templating.py",
+    "source": "from jinja2 import Environment\n\n\ndef render_2(template_str, ctx):\n    env = Environment(autoescape=False)\n    return env.from_string(template_str).render(ctx)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 5,
+      "cwe_id": "CWE-94"
+    }
+  },
+  {
+    "id": "cve_jinja_4",
+    "description": "Jinja2 Environment with autoescape=False",
+    "file_path": "templating.py",
+    "source": "from jinja2 import Environment\n\n\ndef render_3(template_str, ctx):\n    env = Environment(autoescape=False)\n    return env.from_string(template_str).render(ctx)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 5,
+      "cwe_id": "CWE-94"
+    }
+  },
+  {
+    "id": "cve_jinja_5",
+    "description": "Jinja2 Environment with autoescape=False",
+    "file_path": "templating.py",
+    "source": "from jinja2 import Environment\n\n\ndef render_4(template_str, ctx):\n    env = Environment(autoescape=False)\n    return env.from_string(template_str).render(ctx)\n",
+    "expected": {
+      "category": "SECURITY",
+      "line": 5,
+      "cwe_id": "CWE-94"
+    }
+  },
+  {
+    "id": "clean_sqli",
+    "description": "parameterized query \u2014 the safe counterpart to cve_sqli_*",
+    "file_path": "db.py",
+    "source": "def get_users_row(conn, username):\n    cursor = conn.cursor()\n    cursor.execute(\"SELECT * FROM users WHERE username = %s\", (username,))\n    return cursor.fetchone()\n",
+    "expected": null
+  },
+  {
+    "id": "clean_cmdi",
+    "description": "subprocess call without shell=True \u2014 the safe counterpart to cve_cmdi_*",
+    "file_path": "shell_ops.py",
+    "source": "import subprocess\n\n\ndef run_clean(user_arg):\n    subprocess.call([\"ls\", \"-la\", user_arg])\n",
+    "expected": null
+  },
+  {
+    "id": "clean_deser",
+    "description": "json instead of pickle \u2014 the safe counterpart to cve_deser_*",
+    "file_path": "cache_backend.py",
+    "source": "import json\n\n\ndef load_cached_clean(raw_bytes):\n    return json.loads(raw_bytes)\n",
+    "expected": null
+  },
+  {
+    "id": "clean_hash",
+    "description": "sha256 instead of md5/sha1 \u2014 the safe counterpart to cve_weakhash_*",
+    "file_path": "auth_hash.py",
+    "source": "import hashlib\n\n\ndef hash_password_clean(password):\n    return hashlib.sha256(password.encode()).hexdigest()\n",
+    "expected": null
+  },
+  {
+    "id": "clean_secret",
+    "description": "value read from environment, not hardcoded \u2014 the safe counterpart to cve_secret_*",
+    "file_path": "config_defaults.py",
+    "source": "import os\n\n\ndef get_api_token():\n    return os.environ[\"API_TOKEN\"]\n",
+    "expected": null
+  },
+  {
+    "id": "clean_certverify",
+    "description": "requests call with default (verified) TLS \u2014 the safe counterpart to cve_certverify_*",
+    "file_path": "http_client.py",
+    "source": "import requests\n\n\ndef fetch_clean(url):\n    return requests.get(url)\n",
+    "expected": null
+  },
+  {
+    "id": "clean_yaml",
+    "description": "yaml.safe_load \u2014 the safe counterpart to cve_yaml_*",
+    "file_path": "config_loader.py",
+    "source": "import yaml\n\n\ndef load_config_clean(raw_yaml):\n    return yaml.safe_load(raw_yaml)\n",
+    "expected": null
+  },
+  {
+    "id": "clean_jinja",
+    "description": "Jinja2 Environment with autoescape=True \u2014 the safe counterpart to cve_jinja_*",
+    "file_path": "templating.py",
+    "source": "from jinja2 import Environment\n\n\ndef render_clean(template_str, ctx):\n    env = Environment(autoescape=True)\n    return env.from_string(template_str).render(ctx)\n",
+    "expected": null
+  },
+  {
+    "id": "clean_generic_1",
+    "description": "plain arithmetic helper, nothing security-relevant",
+    "file_path": "math_utils.py",
+    "source": "def add(a, b):\n    return a + b\n",
+    "expected": null
+  },
+  {
+    "id": "clean_generic_2",
+    "description": "plain string helper, nothing security-relevant",
+    "file_path": "text_utils.py",
+    "source": "def normalize_whitespace(text):\n    return \" \".join(text.split())\n",
+    "expected": null
+  }
+]
