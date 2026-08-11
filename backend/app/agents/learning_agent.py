@@ -38,17 +38,40 @@ EMA_ALPHA = 0.3
 MIN_SIGNALS_FOR_WEIGHT_UPDATE = 5
 WEIGHT_MIN, WEIGHT_MAX = 0.1, 2.0
 
+# Audit fix: a human explicitly ruling on an escalated conflict
+# (app/services/conflict_override.py) is a far stronger, more deliberate
+# signal than one anonymous GitHub reaction — it previously counted
+# identically to a 👍/👎 in the EMA input. Actually committing a suggested
+# fix (apply_suggestion) sits between the two: stronger evidence than a
+# reaction, since it's a real action, but not a deliberate ruling on a
+# contested case. Weights apply only to *which way the target leans* (via
+# accept/reject), not to whether a category gets updated at all — the
+# minimum-sample-size guard below still counts raw signal rows, so a
+# handful of overrides can't fake having "enough" feedback.
+SIGNAL_WEIGHT_BY_SOURCE = {
+    "human_override": 3.0,
+    "apply_suggestion": 1.5,
+    "reaction": 1.0,
+    "dismissed": 1.0,
+}
+DEFAULT_SIGNAL_WEIGHT = 1.0
+
 MIN_SIGNALS_FOR_THRESHOLD_ADAPTATION = 5
 REJECT_RATE_THRESHOLD_FOR_ESCALATION = 0.8
 
 
 @dataclass
 class _SignalCounts:
-    accept: int = 0
-    reject: int = 0
+    accept: float = 0.0
+    reject: float = 0.0
+    # Raw signal-row count, unweighted — used only for the
+    # minimum-sample-size guard, kept separate from the weighted
+    # accept/reject totals so a few 3x-weighted overrides can't
+    # artificially satisfy "enough signals" on their own.
+    event_count: int = 0
 
     @property
-    def total(self) -> int:
+    def total(self) -> float:
         return self.accept + self.reject
 
     @property
@@ -69,20 +92,22 @@ def compute_ema_weight(old_weight: float, acceptance_rate: float, alpha: float =
 
 def _category_signal_counts(session: Session, repository_id, since: datetime) -> dict[str, _SignalCounts]:
     rows = (
-        session.query(Finding.category, ReviewSignal.signal_type, func.count())
+        session.query(Finding.category, ReviewSignal.signal_type, ReviewSignal.reaction_source, func.count())
         .join(ReviewSignal, ReviewSignal.finding_id == Finding.id)
         .filter(ReviewSignal.repository_id == repository_id, ReviewSignal.time >= since)
-        .group_by(Finding.category, ReviewSignal.signal_type)
+        .group_by(Finding.category, ReviewSignal.signal_type, ReviewSignal.reaction_source)
         .all()
     )
     counts = {category: _SignalCounts() for category in CATEGORIES}
-    for category, signal_type, n in rows:
+    for category, signal_type, reaction_source, n in rows:
         if category not in counts:
             continue
+        weight = SIGNAL_WEIGHT_BY_SOURCE.get(reaction_source, DEFAULT_SIGNAL_WEIGHT)
+        counts[category].event_count += n
         if signal_type == "accept":
-            counts[category].accept += n
+            counts[category].accept += n * weight
         elif signal_type == "reject":
-            counts[category].reject += n
+            counts[category].reject += n * weight
     return counts
 
 
@@ -117,7 +142,7 @@ def update_repository_preferences(session: Session, repository: Repository, pref
     counts_by_category = _category_signal_counts(session, repository.id, since)
     new_weights = dict(preferences.category_weights)
     for category, counts in counts_by_category.items():
-        if counts.total < MIN_SIGNALS_FOR_WEIGHT_UPDATE:
+        if counts.event_count < MIN_SIGNALS_FOR_WEIGHT_UPDATE:
             continue
         old_weight = new_weights.get(category, 1.0)
         new_weights[category] = round(compute_ema_weight(old_weight, counts.acceptance_rate), 4)

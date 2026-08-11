@@ -79,6 +79,26 @@ def find_duplicate_groups(findings: list[FindingsObject], threshold: float = DED
     independently describing the same underlying issue in similar words is
     exactly the redundancy this is meant to catch. The highest-`rank_key`
     finding in each group survives as "primary".
+
+    Known limitation, confirmed against real production data (a live
+    "unclosed bracket" syntax error, reported once by a raw static-parser
+    tool as "Parsing failed: '{' was never closed (tmpXXXXX, line N)" and
+    separately by an LLM-backed pass as "There is an unclosed bracket in
+    the code which leads to a syntax error"): these two write-ups of the
+    literal same issue score only ~0.64 cosine similarity — nowhere near
+    `threshold`. Every pair this threshold was actually calibrated
+    against (see tests/test_synthesis.py's NEAR_DUP_PAIRS, scoring
+    0.87-0.98) shares near-identical *title* wording; a raw tool message
+    versus natural-language prose describing the same issue is a
+    different, harder case this threshold was never tuned for. Lowering
+    the threshold to catch cases like this isn't a safe blind fix: one of
+    the existing calibrated near-duplicate pairs already sits at 0.87,
+    uncomfortably close to any threshold low enough to catch the case
+    above — and a false merge (two genuinely distinct findings silently
+    treated as one) is a worse failure than the redundant-conflict
+    problem this function exists to solve. Left as a known, documented
+    gap rather than a blind threshold change without broader calibration
+    data to check it against.
     """
     n = len(findings)
     parent = list(range(n))

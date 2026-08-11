@@ -105,3 +105,27 @@ class ConflictResolver:
             combined_suggestion=turn3.get("combined_suggestion"),
             debate_log=[turn1, turn2, turn3],
         )
+
+
+def debate_failure_verdict() -> ConflictVerdictResult:
+    """Deterministic fallback (audit fix) for when resolve() itself raises
+    — an LLM call failing outright, or a judge response so malformed
+    (non-numeric confidence, non-dict turn payload, ...) that field
+    extraction throws. The caller (app/orchestrator/graph.py's
+    _conflict_resolution_node) used to just log and drop the pair
+    entirely: both findings would then post as ordinary "active" findings
+    with no ConflictVerdict row at all — silently discarding the one
+    signal a maintainer most needs (two agents disagreed here). Escalating
+    instead keeps the "fail toward a human" guarantee that already applies
+    to a low-confidence *verdict* consistent for a *missing* verdict too.
+    confidence=0.0 is honest, not a guess — no debate actually happened.
+    """
+    return ConflictVerdictResult(
+        winning_agent=None,
+        confidence=0.0,
+        trade_off_summary="Automated conflict resolution failed (LLM error or an unreadable response) — escalated for manual review.",
+        conditions=None,
+        escalate_to_human=True,
+        combined_suggestion=None,
+        debate_log=[],
+    )

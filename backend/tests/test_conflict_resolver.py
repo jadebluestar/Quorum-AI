@@ -1,7 +1,7 @@
 import pytest
 
 from app.agents.base import FindingsObject
-from app.agents.conflict_resolver import ConflictResolver
+from app.agents.conflict_resolver import ConflictResolver, debate_failure_verdict
 
 
 class ScriptedLLMClient:
@@ -291,3 +291,14 @@ async def test_normalized_winning_agent_correctly_marks_the_loser_end_to_end():
     # Mirrors the real comparison in app/agents/tasks.py / app/orchestrator/graph.py.
     loser_is_b = verdict.winning_agent == finding_a.agent_name
     assert loser_is_b, "Finding A won -> finding_b should be marked as the loser"
+
+
+def test_debate_failure_verdict_always_escalates_with_zero_confidence():
+    verdict = debate_failure_verdict()
+
+    assert verdict.escalate_to_human is True
+    assert verdict.confidence == 0.0
+    assert verdict.winning_agent is None
+    assert verdict.combined_suggestion is None
+    assert verdict.debate_log == []
+    assert verdict.trade_off_summary != ""

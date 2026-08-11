@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.models.models import ConflictVerdict, Finding, ReviewSignal
+from app.services.patch_validation import is_plausible_patch
 
 logger = logging.getLogger("quorum.conflict_override")
 
@@ -45,6 +46,28 @@ def _naive_merge(finding_a: Finding, finding_b: Finding) -> str:
     return "\n".join(parts)
 
 
+def _first_valid_patch(*candidates: str | None, conflict_id) -> str | None:
+    """Audit fix: the first non-empty candidate that passes
+    is_plausible_patch, skipping (and logging) any that don't — rather
+    than propagating a garbled auto-derived patch (a malformed debate
+    turn, a mangled combined_suggestion) all the way through to a posted
+    GitHub ```suggestion``` block. Auto-derived candidates degrade
+    gracefully like this because the human choosing "left"/"right" has no
+    way to fix a bad debate_log entry; an explicitly typed patch_override
+    is validated separately, with a real error, since that one *is* under
+    the human's control."""
+    for candidate in candidates:
+        if not candidate:
+            continue
+        if is_plausible_patch(candidate):
+            return candidate
+        logger.warning(
+            "discarding an implausible auto-derived patch candidate",
+            extra={"conflict_id": str(conflict_id)},
+        )
+    return None
+
+
 def apply_human_override(
     session: Session,
     conflict: ConflictVerdict,
@@ -73,14 +96,31 @@ def apply_human_override(
     finding_a = session.get(Finding, conflict.finding_a_id)
     finding_b = session.get(Finding, conflict.finding_b_id)
 
+    if patch_override is not None and patch_override.strip():
+        if not is_plausible_patch(patch_override):
+            raise ConflictOverrideError(
+                "That patch doesn't look valid (empty, contains a stray ``` marker, or unbalanced "
+                "brackets/parens) — fix it and try again."
+            )
+        chosen_patch = patch_override
+    elif choice == "left":
+        chosen_patch = _first_valid_patch(
+            _latest_patch(conflict, "finding_a_patch"), finding_a.suggested_diff, conflict_id=conflict.id
+        )
+    elif choice == "right":
+        chosen_patch = _first_valid_patch(
+            _latest_patch(conflict, "finding_b_patch"), finding_b.suggested_diff, conflict_id=conflict.id
+        )
+    else:  # merged
+        chosen_patch = _first_valid_patch(conflict.combined_suggestion, conflict_id=conflict.id) or _naive_merge(
+            finding_a, finding_b
+        )
+
     if choice == "left":
-        chosen_patch = patch_override or _latest_patch(conflict, "finding_a_patch") or finding_a.suggested_diff or ""
         winners, losers = [finding_a], [finding_b]
     elif choice == "right":
-        chosen_patch = patch_override or _latest_patch(conflict, "finding_b_patch") or finding_b.suggested_diff or ""
         winners, losers = [finding_b], [finding_a]
     else:  # merged
-        chosen_patch = patch_override or conflict.combined_suggestion or _naive_merge(finding_a, finding_b)
         winners, losers = [finding_a, finding_b], []
 
     for loser in losers:

@@ -116,6 +116,44 @@ def test_update_repository_preferences_simulated_30_signals_perf_drops_security_
     session.close()
 
 
+def test_update_repository_preferences_weights_a_human_override_more_than_plain_reactions(repo_with_preferences):
+    """Audit fix: a maintainer's explicit override ruling should carry
+    more influence over a category's weight than an equal number of
+    anonymous reactions — enough to flip which direction the weight moves
+    even when outnumbered on raw signal count."""
+    repository, preferences = repo_with_preferences
+    session = SessionLocal()
+    job = enqueue_review_job(
+        session, repository_id=repository.id, pr_number=5, pr_title="mixed signals", head_sha="sha-mixed", base_sha="base"
+    )
+    security_finding = _make_finding(session, job.id, "SECURITY")
+    session.flush()
+    # 5 raw signals (>= MIN_SIGNALS_FOR_WEIGHT_UPDATE): 3 plain-weight
+    # rejects (reaction) and 2 human_override accepts (3x weight each).
+    # Unweighted, accepts are outnumbered 2-to-3 (40% acceptance -> weight
+    # would drop). Weighted, accept=2*3=6 vs reject=3*1=3 -> 67%
+    # acceptance -> weight should rise instead.
+    _add_signals(session, repository.id, security_finding.id, accept=0, reject=3)
+    for _ in range(2):
+        session.add(
+            ReviewSignal(
+                finding_id=security_finding.id, repository_id=repository.id, signal_type="accept",
+                reaction_source="human_override",
+            )
+        )
+    session.commit()
+
+    preferences_row = session.query(RepositoryPreferences).filter_by(repository_id=repository.id).one()
+    changed = update_repository_preferences(session, repository, preferences_row)
+    session.commit()
+
+    assert changed
+    assert preferences_row.category_weights["SECURITY"] > 1.0, (
+        "2 override accepts (3x weight) should outweigh 3 plain rejects even though outnumbered on raw count"
+    )
+    session.close()
+
+
 def test_update_repository_preferences_skips_categories_below_signal_minimum(repo_with_preferences):
     repository, preferences = repo_with_preferences
     session = SessionLocal()

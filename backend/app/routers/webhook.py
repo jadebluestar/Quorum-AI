@@ -9,7 +9,7 @@ from app.core.logging_config import get_logger
 from app.core.security import verify_github_signature
 from app.models.db import SessionLocal
 from app.models.models import Repository, ReviewJob
-from app.services.ingestion import ingest_pull_request, parse_github_timestamp
+from app.services.ingestion import claim_review_job_for_dispatch, ingest_pull_request, parse_github_timestamp
 from app.services.priority import classify_queue_priority
 
 logger = get_logger("quorum.webhook")
@@ -136,6 +136,16 @@ async def _handle_new_or_updated_pull_request(session, github_client, repository
     if not contexts:
         return
 
+    # Dispatch-once guard (see claim_review_job_for_dispatch's docstring):
+    # a redelivered webhook for this same head_sha reaches this point with
+    # the same review_job row every time. Only the delivery that wins this
+    # atomic queued->running claim may hand the job to Celery — a losing
+    # delivery has nothing left to do, since the winner is already going
+    # to process this exact row.
+    if not claim_review_job_for_dispatch(session, review_job.id, from_status="queued", to_status="running"):
+        logger.info("review_pipeline_dispatch_already_claimed", review_job_id=str(review_job.id))
+        return
+
     if pull_request.get("draft", False):
         run_draft_static_pass.apply_async(args=[str(review_job.id), contexts, raw_diff], queue=queue_priority)
     else:
@@ -161,7 +171,12 @@ async def _handle_ready_for_review(session, github_client, repository: dict, pul
         )
 
     if review_job is not None and review_job.status == "draft":
-        run_llm_stage_from_draft_cache.apply_async(args=[str(review_job.id)], queue=review_job.queue_priority)
+        # Same dispatch-once guard as _handle_new_or_updated_pull_request:
+        # GitHub can redeliver this ready_for_review event too.
+        if claim_review_job_for_dispatch(session, review_job.id, from_status="draft", to_status="running"):
+            run_llm_stage_from_draft_cache.apply_async(args=[str(review_job.id)], queue=review_job.queue_priority)
+        else:
+            logger.info("review_pipeline_dispatch_already_claimed", review_job_id=str(review_job.id))
         return
 
     await _handle_new_or_updated_pull_request(session, github_client, repository, pull_request)

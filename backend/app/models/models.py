@@ -1,8 +1,18 @@
 import uuid
 from datetime import datetime
 
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
@@ -74,6 +84,13 @@ class Finding(Base):
             "status IN ('active','merged','superseded','escalated','below_threshold','resolved','outdated')",
             name="findings_status_check",
         ),
+        # Audit fix: both filtered/grouped-by constantly — dashboard.py
+        # filters status=="active" on every review-detail/analytics load,
+        # learning_agent.py groups by category on every nightly run — and
+        # findings grows unboundedly with every review, so these were real
+        # sequential-scan risk at scale, not just theoretical.
+        Index("idx_findings_status", "status"),
+        Index("idx_findings_category", "category"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -93,7 +110,6 @@ class Finding(Base):
     description: Mapped[str] = mapped_column(Text)
     suggested_diff: Mapped[str | None] = mapped_column(Text, nullable=True)
     reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
     status: Mapped[str] = mapped_column(String, default="active")
     github_comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -153,6 +169,11 @@ class ReviewSignal(Base):
             "reaction_source IN ('reaction','dismissed','apply_suggestion','human_override')",
             name="review_signals_reaction_source_check",
         ),
+        # Audit fix: joined/filtered on finding_id in signal_collector.py's
+        # per-finding dedup check and learning_agent.py's per-repo
+        # aggregation, on every 15-minute poll and every nightly run, with
+        # no index backing it.
+        Index("idx_review_signals_finding", "finding_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -6,14 +6,14 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.base import BaseAgent
 from app.agents.bug_agent import BugAgentV0
-from app.agents.conflict_resolver import ConflictResolver, ResolvedConflict
+from app.agents.conflict_resolver import ConflictResolver, ResolvedConflict, debate_failure_verdict
 from app.agents.performance_agent import PerformanceAgentV0
 from app.agents.quality_agent import CodeQualityAgent
 from app.agents.security_agent import SecurityAgentV0
 from app.agents.test_coverage_agent import TestCoverageAgent
 from app.orchestrator.state import AgentState
 from app.services.conflict_detection import detect_conflicts
-from app.services.synthesis import DEFAULT_CATEGORY_WEIGHTS, synthesize
+from app.services.synthesis import DEFAULT_CATEGORY_WEIGHTS, find_duplicate_groups, synthesize
 from app.services.token_budget import split_context_by_function
 
 logger = logging.getLogger("quorum.orchestrator")
@@ -86,9 +86,28 @@ async def _conflict_detection_node(state: AgentState) -> dict:
     """Fan-in node: runs once, after all 5 agent nodes complete, over the
     PR's complete findings list — conflict detection needs that full
     picture, not a per-chunk view (see ARCHITECTURE.md §5h).
+
+    Audit fix: near-duplicate findings (two agents/passes independently
+    describing the same underlying issue in similar words — Synthesis's
+    own dedup criteria, reused here as a pre-pass via find_duplicate_groups)
+    are excluded from *pairing*, keeping only each group's single primary
+    representative as a conflict candidate. Without this, two near-dup
+    findings on one side cross-paired against two near-dup findings on the
+    other produce N*M redundant "conflicts" — and N*M separate 3-turn LLM
+    debates — for what's really one disagreement (observed live: 4
+    debates, 12 LLM calls, for a single quality-vs-test_coverage
+    disagreement duplicated 2x on each side). Every finding is still
+    returned untouched for persistence and Synthesis's own later dedup
+    pass — only which *pairs* reach the debate stage changes.
     """
     start = time.monotonic()
-    conflicts = detect_conflicts(state["findings"])
+    findings = state["findings"]
+    duplicate_indices = {i for group in find_duplicate_groups(findings) for i in group.duplicate_indices}
+    conflicts = [
+        pair
+        for pair in detect_conflicts(findings)
+        if pair.finding_a_index not in duplicate_indices and pair.finding_b_index not in duplicate_indices
+    ]
     return {"conflicts": conflicts, "stage_seconds": {"conflict_detection": time.monotonic() - start}}
 
 
@@ -103,8 +122,12 @@ async def _conflict_resolution_node(state: AgentState) -> dict:
     """Runs the 3-turn debate (app/agents/conflict_resolver.py) for every
     candidate conflict pair. Only reached when state["conflicts"] is
     non-empty (see _route_after_conflict_detection). One pair's debate
-    failing (LLM error, bad judge JSON, ...) is logged and skipped rather
-    than losing every other pair's resolution too.
+    failing (LLM error, bad judge JSON, ...) is logged and escalated to a
+    human via debate_failure_verdict() rather than silently dropped — a
+    dropped pair used to post both findings as ordinary "active" findings
+    with no ConflictVerdict row at all, losing the one signal that
+    mattered most (two agents disagreed here) with only a backend log
+    line as evidence. One pair's failure is still isolated from the rest.
     """
     start = time.monotonic()
     resolver = ConflictResolver()
@@ -117,10 +140,10 @@ async def _conflict_resolution_node(state: AgentState) -> dict:
                 verdict = await resolver.resolve(finding_a, finding_b)
             except Exception:
                 logger.exception(
-                    "conflict resolution raised, skipping this pair",
+                    "conflict resolution raised, escalating this pair to a human instead of dropping it",
                     extra={"finding_a_index": pair.finding_a_index, "finding_b_index": pair.finding_b_index},
                 )
-                continue
+                verdict = debate_failure_verdict()
             resolved.append(
                 ResolvedConflict(finding_a_index=pair.finding_a_index, finding_b_index=pair.finding_b_index, verdict=verdict)
             )

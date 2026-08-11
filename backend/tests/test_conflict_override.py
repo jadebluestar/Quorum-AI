@@ -181,6 +181,40 @@ def test_raises_for_an_unknown_choice(escalated_conflict):
     session.close()
 
 
+def test_raises_for_an_implausible_explicit_patch_override(escalated_conflict):
+    repository, conflict, finding_a, finding_b = escalated_conflict
+    session = SessionLocal()
+    conflict = session.get(ConflictVerdict, conflict.id)
+
+    with pytest.raises(ConflictOverrideError):
+        apply_human_override(
+            session, conflict, repository.id, choice="left", patch_override="def f(x:\n    unbalanced("
+        )
+    session.close()
+
+
+def test_falls_back_past_a_garbled_auto_derived_patch_without_raising(escalated_conflict):
+    """An implausible *auto-derived* candidate (a malformed debate turn,
+    not something the human typed) must not block the override — it's
+    skipped in favor of the next candidate, same as if it were absent."""
+    repository, conflict, finding_a, finding_b = escalated_conflict
+    session = SessionLocal()
+    conflict = session.get(ConflictVerdict, conflict.id)
+    conflict.debate_log = [
+        {"finding_a_patch": "defend A patch", "finding_b_patch": "defend B patch"},
+        {"finding_a_patch": "def f(x:\n    garbled(", "finding_b_patch": "rebut B patch"},
+        {},
+    ]
+    session.commit()
+
+    updated = apply_human_override(session, conflict, repository.id, choice="left", patch_override=None)
+
+    # the garbled rebut-turn patch is skipped; falls back to finding_a's
+    # own suggested_diff (set by the escalated_conflict fixture)
+    assert updated.human_override_patch == "left original suggestion"
+    session.close()
+
+
 def test_left_choice_writes_accept_signal_for_winner_and_reject_for_loser(escalated_conflict):
     repository, conflict, finding_a, finding_b = escalated_conflict
     session = SessionLocal()
@@ -212,11 +246,15 @@ def test_merged_choice_writes_an_accept_signal_for_both_findings(escalated_confl
 
 
 def test_override_signals_are_visible_to_the_same_learning_loop_aggregation_as_reactions(escalated_conflict):
-    """The whole point: a human override reaches the nightly EMA weight
-    update through the exact same ReviewSignal aggregation reactions and
-    apply-suggestion signals already use — no changes needed to
-    app/agents/learning_agent.py at all."""
-    from app.agents.learning_agent import _category_signal_counts
+    """A human override reaches the nightly EMA weight update through the
+    same ReviewSignal aggregation reactions and apply-suggestion signals
+    use — app/agents/learning_agent.py's _category_signal_counts reads
+    every ReviewSignal row regardless of reaction_source. It does, however,
+    weight a human_override signal 3x a plain reaction's weight (see
+    SIGNAL_WEIGHT_BY_SOURCE) — a maintainer's explicit ruling is stronger
+    evidence than one anonymous 👍/👎.
+    """
+    from app.agents.learning_agent import SIGNAL_WEIGHT_BY_SOURCE, _category_signal_counts
 
     repository, conflict, finding_a, finding_b = escalated_conflict
     session = SessionLocal()
@@ -227,10 +265,48 @@ def test_override_signals_are_visible_to_the_same_learning_loop_aggregation_as_r
 
     counts = _category_signal_counts(session, repository.id, datetime.now(timezone.utc) - timedelta(days=1))
 
-    assert counts["SECURITY"].accept == 1  # finding_a's category
-    assert counts["PERFORMANCE"].reject == 1  # finding_b's category
+    override_weight = SIGNAL_WEIGHT_BY_SOURCE["human_override"]
+    assert counts["SECURITY"].accept == override_weight  # finding_a's category, weighted
+    assert counts["PERFORMANCE"].reject == override_weight  # finding_b's category, weighted
+    # the minimum-sample-size guard counts raw events, not weighted ones —
+    # one override is one event, not "3 signals"
+    assert counts["SECURITY"].event_count == 1
+    assert counts["PERFORMANCE"].event_count == 1
     # sanity check this actually moves the EMA weight, same formula the
     # nightly task uses
     new_weight = compute_ema_weight(1.0, counts["PERFORMANCE"].acceptance_rate)
     assert new_weight < 1.0, "a rejected category's weight should nudge down"
+    session.close()
+
+
+def test_a_human_override_outweighs_several_plain_reactions_in_the_same_category(escalated_conflict):
+    """The actual behavior the audit asked for: if a human overrides in
+    favor of a category that a handful of anonymous reactions had been
+    rejecting, the override's weight should be able to swing the
+    acceptance rate the other way — not get diluted to a rounding error
+    by the reactions."""
+    from app.agents.learning_agent import _category_signal_counts
+
+    repository, conflict, finding_a, finding_b = escalated_conflict
+    session = SessionLocal()
+
+    # Two plain "reject" reactions on finding_a's category before the
+    # override — without weighting, 1 accept vs 2 reject would still be a
+    # minority-accept acceptance rate.
+    session.add(ReviewSignal(finding_id=finding_a.id, repository_id=repository.id, signal_type="reject", reaction_source="reaction"))
+    session.add(ReviewSignal(finding_id=finding_a.id, repository_id=repository.id, signal_type="reject", reaction_source="reaction"))
+    session.commit()
+
+    conflict = session.get(ConflictVerdict, conflict.id)
+    apply_human_override(session, conflict, repository.id, choice="left", patch_override=None)
+
+    from datetime import datetime, timedelta, timezone
+
+    counts = _category_signal_counts(session, repository.id, datetime.now(timezone.utc) - timedelta(days=1))
+
+    # 3.0 (weighted override accept) vs 2.0 (two plain-weight rejects) ->
+    # acceptance rate tips toward "accept" despite being outnumbered 1-to-2
+    # on raw event count.
+    assert counts["SECURITY"].acceptance_rate > 0.5
+    assert counts["SECURITY"].event_count == 3
     session.close()

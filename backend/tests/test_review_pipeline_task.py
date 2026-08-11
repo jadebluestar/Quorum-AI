@@ -2,6 +2,7 @@ import uuid
 
 import pytest
 from sqlalchemy import delete
+from sqlalchemy.orm import Session as SASession
 
 from app.agents.base import FindingsObject
 from app.agents.tasks import _run_review_pipeline
@@ -159,6 +160,26 @@ class StubGithubClient:
         self.closed = True
 
 
+class GarbledPatchConflictResolver(StubConflictResolver):
+    """A resolver whose judge otherwise succeeds normally (high confidence,
+    not escalated) but whose combined_suggestion is garbled — unbalanced
+    brackets, the signature of truncated LLM output — to test the patch
+    validation gate independent of the escalate-on-failure path."""
+
+    async def resolve(self, finding_a, finding_b):
+        from app.agents.conflict_resolver import ConflictVerdictResult
+
+        return ConflictVerdictResult(
+            winning_agent=None,
+            confidence=0.9,
+            trade_off_summary="stub verdict",
+            conditions=None,
+            escalate_to_human=False,
+            combined_suggestion="def f(x:\n    return {'total': x",  # unbalanced parens/braces
+            debate_log=[{}, {}, {}],
+        )
+
+
 @pytest.fixture
 def review_job():
     session = SessionLocal()
@@ -287,6 +308,78 @@ async def test_run_review_pipeline_marks_job_failed_on_exception_outside_agent_n
         failed_job = session.get(ReviewJob, review_job.id)
         assert failed_job.status == "failed"
         assert "github is down" in failed_job.error_message
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+async def test_run_review_pipeline_keeps_findings_when_the_final_commit_fails_after_posting(review_job, monkeypatch):
+    # Audit fix: findings/conflicts now commit BEFORE the GitHub post, not
+    # after — so a failure in the *final* post-posting commit (DB hiccup,
+    # pool exhaustion) must not roll back the findings a review that's
+    # already live on GitHub depends on. Previously this exact scenario
+    # wiped the whole Finding/ConflictVerdict batch, leaving a real GitHub
+    # review with zero record of it in the DB.
+    monkeypatch.setattr("app.orchestrator.graph.BugAgentV0", StubBugAgent)
+    monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
+    monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
+    monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", StubConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
+    monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
+
+    original_commit = SASession.commit
+    calls = {"n": 0}
+
+    def flaky_commit(self, *args, **kwargs):
+        calls["n"] += 1
+        # Call order: 1) status -> "running", 2) findings/conflicts
+        # (before posting — the fix under test), 3) the final
+        # post-posting commit, which is the one that fails here.
+        if calls["n"] == 3:
+            raise RuntimeError("db pool exhausted")
+        return original_commit(self, *args, **kwargs)
+
+    monkeypatch.setattr(SASession, "commit", flaky_commit)
+
+    await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
+
+    session = SessionLocal()
+    try:
+        failed_job = session.get(ReviewJob, review_job.id)
+        assert failed_job.status == "failed"
+        assert "db pool exhausted" in failed_job.error_message
+
+        findings = session.query(Finding).filter_by(review_job_id=review_job.id).all()
+        assert len(findings) == 3, "findings committed before posting must survive a later commit failure"
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+async def test_run_review_pipeline_discards_a_garbled_combined_suggestion(review_job, monkeypatch):
+    # Audit fix: a debate verdict can succeed (high confidence, not
+    # escalated) while still carrying a garbled combined_suggestion — this
+    # must not end up posted verbatim as a GitHub suggestion block.
+    monkeypatch.setattr("app.orchestrator.graph.BugAgentV0", StubBugAgent)
+    monkeypatch.setattr("app.orchestrator.graph.SecurityAgentV0", StubSecurityAgent)
+    monkeypatch.setattr("app.orchestrator.graph.PerformanceAgentV0", StubPerformanceAgent)
+    monkeypatch.setattr("app.orchestrator.graph.ConflictResolver", GarbledPatchConflictResolver)
+    monkeypatch.setattr("app.agents.tasks.ContextOracle", NoOpContextOracle)
+    monkeypatch.setattr("app.agents.tasks.GithubClient", StubGithubClient)
+
+    await _run_review_pipeline(str(review_job.id), CONTEXTS, RAW_DIFF)
+
+    session = SessionLocal()
+    try:
+        completed_job = session.get(ReviewJob, review_job.id)
+        assert completed_job.status == "completed"
+
+        findings = session.query(Finding).filter_by(review_job_id=review_job.id).all()
+        by_category = {f.category: f for f in findings}
+        # Bug and Security land on the same line -> conflict -> debate; both
+        # survive (no clear winner) but neither should carry the garbled patch.
+        assert by_category["BUG"].suggested_diff is None
+        assert by_category["SECURITY"].suggested_diff is None
     finally:
         session.close()
 

@@ -10,7 +10,6 @@ from app.agents.quality_agent import CodeQualityAgent
 from app.agents.security_agent import SecurityAgentV0
 from app.agents.test_coverage_agent import TestCoverageAgent
 from app.core.celery_app import celery_app
-from app.core.embeddings import embed_text
 from app.core.github_client import GithubClient
 from app.core.logging_config import get_logger
 from app.models.db import SessionLocal
@@ -19,6 +18,7 @@ from app.orchestrator.graph import Orchestrator
 from app.services.draft_cache import delete_draft_pipeline, load_draft_pipeline, store_draft_pipeline
 from app.services.github_poster import post_review
 from app.services.ingestion import ingest_pull_request
+from app.services.patch_validation import is_plausible_patch
 from app.services.pytest_collector import collect_test_functions_across_contexts
 from app.services.synthesis import DEFAULT_CATEGORY_WEIGHTS
 from app.services.test_file_detector import is_test_file
@@ -409,7 +409,6 @@ async def _persist_and_post(
             description=f.description,
             suggested_diff=f.suggested_diff,
             reasoning=f.reasoning,
-            embedding=embed_text(f"{f.title}. {f.description}"),
         )
         for f in all_findings
     ]
@@ -449,9 +448,20 @@ async def _persist_and_post(
         # posted; github_poster.py already renders Finding.suggested_diff
         # as a GitHub ```suggestion``` block, so no posting-side change is
         # needed beyond setting this field.
-        if verdict.combined_suggestion:
+        # Audit fix: an LLM-composed combined_suggestion gets posted
+        # verbatim inside a GitHub ```suggestion``` block — a garbled or
+        # truncated one (unbalanced brackets, an embedded ``` marker that
+        # would break the surrounding fence) is worse than no suggestion
+        # at all, so an implausible one is discarded rather than applied;
+        # the finding still posts, just without a one-click fix.
+        if verdict.combined_suggestion and is_plausible_patch(verdict.combined_suggestion):
             for row in surviving_rows:
                 row.suggested_diff = verdict.combined_suggestion
+        elif verdict.combined_suggestion:
+            logger.warning(
+                "debate produced an implausible combined_suggestion, not applying it",
+                review_job_id=str(review_job.id),
+            )
 
         session.add(
             ConflictVerdict(
@@ -481,7 +491,20 @@ async def _persist_and_post(
     # repo's own preferences said not to surface it (post-launch fix).
     for below_threshold_index in synthesis_result.below_threshold_indices:
         finding_rows[below_threshold_index].status = "below_threshold"
-    session.flush()
+
+    # Commit before posting to GitHub, not after (audit fix): posting is a
+    # real, externally-visible side effect that can't be rolled back. The
+    # previous ordering flushed-but-didn't-commit these rows, called
+    # GitHub, and committed only at the very end — so any failure between
+    # a successful GitHub post and that final commit (a DB hiccup, pool
+    # exhaustion) rolled back the *entire* Finding/ConflictVerdict batch,
+    # leaving a live, visible GitHub review with zero record of it ever
+    # existing in the DB. Committing here means the worst a later failure
+    # can do is leave github_comment_id unlinked and the job's own status
+    # stuck at "running" instead of "completed" — a narrower, already
+    # partially-mitigated gap (see _link_comment_ids' own docstring),
+    # never a vanished review.
+    session.commit()
 
     # What actually gets posted: Synthesis's posting_order is already
     # deduped, ranked by severity/impact, and category-weighted; it also

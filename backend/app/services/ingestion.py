@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -90,6 +90,26 @@ def enqueue_review_job(
         ).one()
 
     return review_job
+
+
+def claim_review_job_for_dispatch(session: Session, review_job_id, *, from_status: str, to_status: str) -> bool:
+    """Atomically transitions review_jobs.status from from_status to
+    to_status; returns whether *this* call performed the transition.
+
+    Dispatch-once guard: GitHub redelivers webhooks on timeout/5xx, and
+    two concurrent deliveries for the same head_sha both resolve to the
+    same ReviewJob row (enqueue_review_job's own ON CONFLICT DO NOTHING
+    already dedupes the *row*) — but without this, both deliveries would
+    still independently call a Celery task's apply_async and post two
+    duplicate GitHub reviews for the same commit. Only the delivery whose
+    UPDATE actually matches WHERE status = from_status wins the race and
+    may dispatch; the loser sees rowcount 0 and must not dispatch.
+    """
+    result = session.execute(
+        update(ReviewJob).where(ReviewJob.id == review_job_id, ReviewJob.status == from_status).values(status=to_status)
+    )
+    session.commit()
+    return result.rowcount > 0
 
 
 async def ingest_pull_request(
