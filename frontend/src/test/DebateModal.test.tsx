@@ -111,6 +111,40 @@ describe("DebateModal read-only transcript (resolved or never escalated)", () =>
 
     expect(screen.getByText(/Resolved by a human: chose the left patch/)).toBeInTheDocument();
     expect(screen.queryByTestId("override-diff-editor")).not.toBeInTheDocument();
+    // findingA (the "left" winner) is still "active" -> outcome unknown yet.
+    expect(screen.getByText(/Waiting to see whether the suggestion gets applied/)).toBeInTheDocument();
+  });
+
+  it("shows the suggestion was applied when the winning finding's status is 'resolved'", () => {
+    const findingA = makeFinding({ status: "resolved" });
+    const findingB = makeFinding({ id: "fb" });
+
+    renderModal(
+      <DebateModal
+        conflict={makeConflict({ escalate_to_human: true, human_override_choice: "left" })}
+        findingA={findingA}
+        findingB={findingB}
+        onClose={() => {}}
+      />
+    );
+
+    expect(screen.getByText(/The suggestion was applied on GitHub, and the thread auto-resolved/)).toBeInTheDocument();
+  });
+
+  it("shows the thread went outdated when the winning finding's status is 'outdated'", () => {
+    const findingA = makeFinding();
+    const findingB = makeFinding({ id: "fb", status: "outdated" });
+
+    renderModal(
+      <DebateModal
+        conflict={makeConflict({ escalate_to_human: true, human_override_choice: "right" })}
+        findingA={findingA}
+        findingB={findingB}
+        onClose={() => {}}
+      />
+    );
+
+    expect(screen.getByText(/The GitHub thread went outdated before the suggestion was applied/)).toBeInTheDocument();
   });
 
   it("falls back to 'No response recorded' for a missing turn field", () => {

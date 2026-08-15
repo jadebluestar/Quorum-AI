@@ -43,7 +43,9 @@ async def require_repository_access(
 
     github = GithubClient()
     try:
-        allowed = await user_can_access_repository(github, repository, user["login"])
+        allowed = await user_can_access_repository(
+            session, github, repository, github_user_id=int(user["sub"]), github_login=user["login"]
+        )
     finally:
         await github.aclose()
 
@@ -71,7 +73,9 @@ async def require_review_job_access(
 
     github = GithubClient()
     try:
-        allowed = await user_can_access_repository(github, repository, user["login"])
+        allowed = await user_can_access_repository(
+            session, github, repository, github_user_id=int(user["sub"]), github_login=user["login"]
+        )
     finally:
         await github.aclose()
 
@@ -100,7 +104,9 @@ async def require_conflict_access(
 
     github = GithubClient()
     try:
-        allowed = await user_can_access_repository(github, repository, user["login"])
+        allowed = await user_can_access_repository(
+            session, github, repository, github_user_id=int(user["sub"]), github_login=user["login"]
+        )
     finally:
         await github.aclose()
 
@@ -116,13 +122,13 @@ async def list_repositories(user: dict = Depends(get_current_user), session=Depe
 
 @router.get("/github/repos")
 async def list_github_repos(user: dict = Depends(get_current_user), session=Depends(get_session)):
-    """Repos this deployment's GITHUB_TOKEN can see, for the "Add
-    repository" picker — not the logged-in user's own GitHub identity's
-    repos (see app/services/repo_registration.py's module docstring for
-    why those are deliberately different things here)."""
+    """Repos the logged-in user's own GitHub token can see, for the "Add
+    repository" picker — falls back to the deployment's shared GITHUB_TOKEN
+    if they have no stored token yet (see
+    app/services/repo_registration.py's module docstring)."""
     github = GithubClient()
     try:
-        return await list_available_repos(session, github)
+        return await list_available_repos(session, github, github_user_id=int(user["sub"]))
     finally:
         await github.aclose()
 

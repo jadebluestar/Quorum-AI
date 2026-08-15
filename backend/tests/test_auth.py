@@ -10,10 +10,14 @@ import time
 import jwt
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 
 from app.core.auth import create_access_token, decode_access_token
 from app.core.config import settings
+from app.core.encryption import decrypt_token
 from app.main import app
+from app.models.db import SessionLocal
+from app.models.models import User
 
 client = TestClient(app)
 
@@ -25,7 +29,10 @@ def test_login_redirects_to_github_authorize_url():
     location = response.headers["location"]
     assert location.startswith("https://github.com/login/oauth/authorize")
     assert "client_id=" in location
-    assert "read%3Auser" in location or "read:user" in location
+    # `repo` (not the original read:user) — see app/routers/auth.py's
+    # module docstring for why this needs to be broad enough to read
+    # private-repo collaborator permissions on the user's own behalf.
+    assert "scope=repo" in location
 
 
 class _StubAsyncClient:
@@ -79,7 +86,16 @@ class _StubAsyncClientTokenExchangeFails:
         raise AssertionError("should never fetch user info without an access token")
 
 
-def test_callback_issues_jwt_and_redirects_to_frontend(monkeypatch):
+@pytest.fixture
+def cleanup_stub_user():
+    yield
+    cleanup = SessionLocal()
+    cleanup.execute(delete(User).where(User.github_user_id == 4242))
+    cleanup.commit()
+    cleanup.close()
+
+
+def test_callback_issues_jwt_and_redirects_to_frontend(monkeypatch, cleanup_stub_user):
     monkeypatch.setattr("app.routers.auth.httpx.AsyncClient", _StubAsyncClient)
 
     response = client.get("/auth/github/callback?code=valid-code", follow_redirects=False)
@@ -91,6 +107,43 @@ def test_callback_issues_jwt_and_redirects_to_frontend(monkeypatch):
     payload = decode_access_token(token)
     assert payload["login"] == "octocat"
     assert payload["sub"] == "4242"
+
+
+def test_callback_stores_the_users_own_oauth_token_encrypted(monkeypatch, cleanup_stub_user):
+    """The actual point of the OAuth-scope change: the real GitHub token
+    from the exchange (not the Quorum JWT) is persisted, encrypted at
+    rest, so app/services/access_control.py and
+    app/services/repo_registration.py can act as this user later."""
+    monkeypatch.setattr("app.routers.auth.httpx.AsyncClient", _StubAsyncClient)
+
+    client.get("/auth/github/callback?code=valid-code", follow_redirects=False)
+
+    session = SessionLocal()
+    user = session.get(User, 4242)
+    assert user is not None
+    assert user.login == "octocat"
+    assert user.encrypted_oauth_token != "gh-oauth-token-abc", "must not be stored in plaintext"
+    assert decrypt_token(user.encrypted_oauth_token) == "gh-oauth-token-abc"
+    session.close()
+
+
+def test_callback_overwrites_a_stale_token_on_relogin(monkeypatch, cleanup_stub_user):
+    monkeypatch.setattr("app.routers.auth.httpx.AsyncClient", _StubAsyncClient)
+    client.get("/auth/github/callback?code=first-login", follow_redirects=False)
+
+    class _StubAsyncClientSecondToken(_StubAsyncClient):
+        async def post(self, url, **kwargs):
+            import httpx
+
+            return httpx.Response(200, json={"access_token": "gh-oauth-token-refreshed"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("app.routers.auth.httpx.AsyncClient", _StubAsyncClientSecondToken)
+    client.get("/auth/github/callback?code=second-login", follow_redirects=False)
+
+    session = SessionLocal()
+    user = session.get(User, 4242)
+    assert decrypt_token(user.encrypted_oauth_token) == "gh-oauth-token-refreshed"
+    session.close()
 
 
 def test_callback_returns_401_when_token_exchange_fails(monkeypatch):

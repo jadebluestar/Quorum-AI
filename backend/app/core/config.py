@@ -53,6 +53,16 @@ class Settings(BaseSettings):
     # one must never be derivable from anything GitHub-facing.
     jwt_secret: str = "changeme"
     jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
+    # Encrypts the per-user GitHub OAuth token stored in the `users` table
+    # (app/core/encryption.py, app/services/user_store.py) — a different
+    # trust boundary from jwt_secret: this key protects a real, usable
+    # GitHub credential at rest, not just a signature. Empty by default
+    # (like github_token/openai_api_key above) rather than a fake
+    # "changeme" placeholder, since an invalid Fernet key would crash
+    # construction with a confusing low-level error instead of the clear
+    # one encryption.py raises for "not configured yet". Generate with:
+    # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    encryption_key: str = ""
     # Where the OAuth callback redirects the browser after issuing a token.
     frontend_url: str = "http://localhost:5173"
     # This API's own externally-reachable URL — GitHub's OAuth callback

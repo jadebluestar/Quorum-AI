@@ -1,11 +1,11 @@
 -- Quorum AI database schema
--- 6 core tables: repositories, review_jobs, findings, conflict_verdicts,
--- review_signals (Timescale hypertable), repository_preferences.
+-- 8 tables: repositories, review_jobs, findings, conflict_verdicts,
+-- review_signals (Timescale hypertable), repository_preferences,
+-- historical_pr_metrics, users.
 -- Schema is an original design (no upstream "Section 7" spec was supplied) --
 -- see ARCHITECTURE.md "Design decisions & assumptions" for rationale.
 
 CREATE EXTENSION IF NOT EXISTS timescaledb;
-CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- 1. repositories --------------------------------------------------------
@@ -74,7 +74,6 @@ CREATE TABLE findings (
     description       TEXT NOT NULL,
     suggested_diff    TEXT,
     reasoning         TEXT,
-    embedding         VECTOR(384),
     status            TEXT NOT NULL DEFAULT 'active'
                       CHECK (status IN ('active','merged','superseded','escalated','below_threshold','resolved','outdated')),
     github_comment_id BIGINT,
@@ -82,6 +81,11 @@ CREATE TABLE findings (
 );
 CREATE INDEX idx_findings_review_job ON findings(review_job_id);
 CREATE INDEX idx_findings_file_path ON findings(file_path);
+-- Audit fix: both filtered/grouped-by constantly (dashboard.py filters
+-- status=='active' on every load; learning_agent.py groups by category on
+-- every nightly run), on a table that grows unboundedly with every review.
+CREATE INDEX idx_findings_status ON findings(status);
+CREATE INDEX idx_findings_category ON findings(category);
 
 -- 4. conflict_verdicts ------------------------------------------------------
 CREATE TABLE conflict_verdicts (
@@ -126,6 +130,10 @@ CREATE TABLE review_signals (
 );
 SELECT create_hypertable('review_signals', 'time');
 CREATE INDEX idx_review_signals_repository ON review_signals(repository_id, "time" DESC);
+-- Audit fix: joined/filtered by finding_id on every 15-minute signal poll
+-- (signal_collector.py's per-finding dedup check) and every nightly
+-- learning run (learning_agent.py's per-repo aggregation), unindexed.
+CREATE INDEX idx_review_signals_finding ON review_signals(finding_id);
 
 -- 6. repository_preferences ---------------------------------------------------
 CREATE TABLE repository_preferences (
@@ -158,3 +166,17 @@ CREATE TABLE historical_pr_metrics (
     UNIQUE (repository_id, pr_number)
 );
 CREATE INDEX idx_historical_pr_metrics_repository ON historical_pr_metrics(repository_id);
+
+-- 8. users ---------------------------------------------------------------
+-- Per-user-token access checks (post-launch): the logged-in dashboard
+-- user's own GitHub OAuth token, encrypted at rest (app/core/encryption.py),
+-- so repo-visibility checks and the repo-browse picker can use the
+-- requesting user's real GitHub permissions instead of only ever seeing
+-- what the deployment's shared PAT can. Keyed by the stable numeric
+-- GitHub user id, not login. See app/services/user_store.py.
+CREATE TABLE users (
+    github_user_id        BIGINT PRIMARY KEY,
+    login                 TEXT NOT NULL,
+    encrypted_oauth_token TEXT NOT NULL,
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);

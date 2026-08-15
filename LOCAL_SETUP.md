@@ -161,11 +161,14 @@ ARCHITECTURE.md §5m for why they're deliberately not the same credential):
 1. https://github.com/settings/developers → **OAuth Apps** → **New OAuth App**
 2. **Authorization callback URL** must be exactly `${BACKEND_URL}/auth/github/callback`
    (`http://localhost:8000/auth/github/callback` for local dev)
-3. Copy the **Client ID**, generate a **Client secret**, put both in `.env`:
+3. Copy the **Client ID**, generate a **Client secret**, put both in `.env`,
+   along with a JWT secret and an encryption key for the per-user GitHub
+   token this flow now stores (post-launch — see ARCHITECTURE.md §5p):
    ```bash
    GITHUB_OAUTH_CLIENT_ID=<client id>
    GITHUB_OAUTH_CLIENT_SECRET=<client secret>
    JWT_SECRET=<a real random secret — python3 -c "import secrets; print(secrets.token_hex(32))">
+   ENCRYPTION_KEY=<a real Fernet key — python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
    ```
 4. `docker compose up -d api` to pick it up
 

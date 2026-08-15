@@ -1,13 +1,19 @@
 """Browse-and-add-a-repo (post-launch): lets a logged-in dashboard user see
-which of their real GitHub repos this deployment's token can reach, and
-register one without dropping into a shell — closing the gap where the
-only way to connect a new repo was a manual DB insert + manual webhook
-setup (see LOCAL_SETUP.md step 3e). See ARCHITECTURE.md §5p for why this
-uses the deployment's own shared GITHUB_TOKEN rather than a per-user OAuth
-token: Quorum AI is single-tenant per deployment (one PAT, one webhook
-secret), not a multi-tenant SaaS with per-user GitHub identities, and the
-existing GitHub OAuth login (Weekend 14) only ever requests `read:user`
-scope — never persists a token that could list a user's repos anyway.
+which of their real GitHub repos are reachable, and register one without
+dropping into a shell — closing the gap where the only way to connect a
+new repo was a manual DB insert + manual webhook setup (see
+LOCAL_SETUP.md step 3e).
+
+list_available_repos prefers the requesting user's own GitHub OAuth token
+(app/services/user_store.py) — the repos *they* can see, which is what
+the picker should show — falling back to the deployment's shared
+GITHUB_TOKEN only when there's no stored user token yet (see
+app/services/access_control.py's module docstring for the same
+fallback rationale). register_repository below is unchanged: registering
+a repo and creating its webhook stay on the shared PAT deliberately —
+those are deployment-level, write-heavy operations, not a per-user read,
+and Quorum AI remains single-tenant per deployment (one PAT, one webhook
+secret) for that part.
 """
 
 import logging
@@ -19,17 +25,26 @@ from app.core.config import settings
 from app.core.github_client import GithubClient
 from app.models.models import Repository
 from app.services.ingestion import upsert_repository
+from app.services.user_store import get_user_github_client
 
 logger = logging.getLogger("quorum.repo_registration")
 
 LOCALHOST_PREFIXES = ("http://localhost", "http://127.0.0.1")
 
 
-async def list_available_repos(session: Session, github: GithubClient) -> list[dict]:
-    """Every repo the deployment's token can see, cross-referenced against
-    ones already registered — so the picker can grey out / label repos
-    that don't need adding again."""
-    repos = await github.list_user_repos()
+async def list_available_repos(session: Session, github: GithubClient, *, github_user_id: int) -> list[dict]:
+    """Every repo the requesting user's own GitHub token can see (falling
+    back to the deployment's shared token if they have none stored yet),
+    cross-referenced against ones already registered — so the picker can
+    grey out / label repos that don't need adding again."""
+    user_github = await get_user_github_client(session, github_user_id)
+    listing_client = user_github or github
+    try:
+        repos = await listing_client.list_user_repos()
+    finally:
+        if user_github is not None:
+            await user_github.aclose()
+
     registered_ids = {
         github_repo_id for (github_repo_id,) in session.query(Repository.github_repo_id).all()
     }

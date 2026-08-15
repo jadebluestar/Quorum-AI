@@ -76,6 +76,31 @@ describe("ConflictBanner", () => {
     expect(screen.getByText("Escalated to human review")).toBeInTheDocument();
   });
 
+  it("shows a resolved-by-human message, not 'still escalated', once a human has ruled", () => {
+    // Regression: escalate_to_human records the judge's original verdict
+    // and stays true forever — it doesn't mean "still pending." Before
+    // this fix, an already-overridden conflict kept showing the warning
+    // "Escalated to human review" as if nobody had acted on it yet.
+    const findingA = makeFinding();
+    const findingB = makeFinding({ id: "fb", agent_name: "performance" });
+
+    render(
+      <ConflictBanner
+        conflict={makeConflict({
+          escalate_to_human: true,
+          winning_agent: null,
+          human_override_choice: "left",
+          resolved_by_human_at: "2026-01-01T00:00:00Z",
+        })}
+        findingA={findingA}
+        findingB={findingB}
+      />
+    );
+
+    expect(screen.queryByText("Escalated to human review")).not.toBeInTheDocument();
+    expect(screen.getByText("Resolved by a human: chose the left patch")).toBeInTheDocument();
+  });
+
   it("opens the debate modal when 'View debate' is clicked", async () => {
     const user = userEvent.setup();
     const findingA = makeFinding();

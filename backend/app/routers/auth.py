@@ -7,6 +7,8 @@ from fastapi.responses import RedirectResponse
 from app.core.auth import create_access_token, get_current_user
 from app.core.config import settings
 from app.core.logging_config import get_logger
+from app.models.db import get_session
+from app.services.user_store import upsert_user_oauth_token
 
 logger = get_logger("quorum.auth")
 
@@ -14,8 +16,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 # A GitHub *OAuth App* (login/identity) — a different GitHub concept from
 # the GitHub App/GITHUB_TOKEN used elsewhere in this codebase to read PRs
-# and post reviews. This one only ever proves "a human owns this GitHub
-# account," nothing more.
+# and post reviews. `repo` (not the original read:user) so the token this
+# callback stores (see below) can actually read the user's own repos and
+# collaborator permissions on GitHub's behalf, not just their identity —
+# see app/services/access_control.py and app/services/repo_registration.py
+# for what that unlocks. GitHub's classic OAuth scopes don't offer a
+# narrower "read-only, private repos included" option; `repo` is the
+# minimum that covers private-repo collaborator-permission checks.
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GITHUB_USER_URL = "https://api.github.com/user"
@@ -36,13 +43,13 @@ async def github_login():
     params = {
         "client_id": settings.github_oauth_client_id,
         "redirect_uri": _callback_url(),
-        "scope": "read:user",
+        "scope": "repo",
     }
     return RedirectResponse(f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}")
 
 
 @router.get("/github/callback")
-async def github_callback(code: str = Query(...)):
+async def github_callback(code: str = Query(...), session=Depends(get_session)):
     async with httpx.AsyncClient(timeout=15.0) as client:
         token_response = await client.post(
             GITHUB_TOKEN_URL,
@@ -69,6 +76,13 @@ async def github_callback(code: str = Query(...)):
         )
         user_response.raise_for_status()
         github_user = user_response.json()
+
+    # Stored encrypted (app/core/encryption.py) so app/services/access_control.py
+    # and app/services/repo_registration.py can act as this user on GitHub
+    # instead of always falling back to the deployment's shared PAT.
+    upsert_user_oauth_token(
+        session, github_user_id=github_user["id"], login=github_user["login"], oauth_token=github_access_token
+    )
 
     jwt_token = create_access_token(
         github_user_id=github_user["id"], login=github_user["login"], avatar_url=github_user.get("avatar_url")

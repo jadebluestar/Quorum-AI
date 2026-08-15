@@ -11,7 +11,14 @@ interface ConflictBannerProps {
 
 export function ConflictBanner({ conflict, findingA, findingB }: ConflictBannerProps) {
   const [debateOpen, setDebateOpen] = useState(false);
-  const statusVar = conflict.escalate_to_human ? "var(--status-warning)" : "var(--status-good)";
+  // A conflict a human already ruled on is resolved, even though
+  // escalate_to_human is still (and correctly) true — that field records
+  // the judge's original verdict, not whether it's still pending. Without
+  // checking human_override_choice too, an already-resolved conflict kept
+  // reading as "still escalated," the same warning color and text as one
+  // genuinely waiting on a human.
+  const stillAwaitingHuman = conflict.escalate_to_human && !conflict.human_override_choice;
+  const statusVar = stillAwaitingHuman ? "var(--status-warning)" : "var(--status-good)";
 
   return (
     <div
@@ -24,9 +31,11 @@ export function ConflictBanner({ conflict, findingA, findingB }: ConflictBannerP
           {findingA.agent_name} and {findingB.agent_name} disagreed on {findingA.file_path}:{findingA.line_start}
         </p>
         <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-          {conflict.escalate_to_human
+          {stillAwaitingHuman
             ? "Escalated to human review"
-            : `Resolved: ${conflict.winning_agent ?? "combined suggestion"} (confidence ${Math.round(conflict.confidence * 100)}%)`}
+            : conflict.human_override_choice
+              ? `Resolved by a human: chose the ${conflict.human_override_choice} patch`
+              : `Resolved: ${conflict.winning_agent ?? "combined suggestion"} (confidence ${Math.round(conflict.confidence * 100)}%)`}
         </p>
       </div>
       <button

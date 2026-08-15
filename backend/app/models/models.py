@@ -226,3 +226,23 @@ class HistoricalPRMetric(Base):
     pr_merged_at: Mapped[datetime] = mapped_column(nullable=False)
     has_quorum_review: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class User(Base):
+    """Mirrors the `users` table from scripts/init.sql. Stores the logged-in
+    dashboard user's own GitHub OAuth token (encrypted at rest, see
+    app/core/encryption.py) — added so per-repo access checks and the
+    repo-browse picker (app/services/access_control.py,
+    app/services/repo_registration.py) can use the *requesting user's own*
+    GitHub visibility instead of always funneling through the deployment's
+    shared PAT (app/services/user_store.py owns all reads/writes to this
+    table). Keyed by the stable numeric GitHub user id, not login — a login
+    can be renamed, matching Repository's own github_repo_id convention.
+    """
+
+    __tablename__ = "users"
+
+    github_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    login: Mapped[str] = mapped_column(String, nullable=False)
+    encrypted_oauth_token: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

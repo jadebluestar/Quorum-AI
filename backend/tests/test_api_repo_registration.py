@@ -6,8 +6,9 @@ from app.core.auth import create_access_token
 from app.core.config import settings
 from app.main import app
 from app.models.db import SessionLocal
-from app.models.models import Repository
+from app.models.models import Repository, User
 from app.services.ingestion import upsert_repository
+from app.services.user_store import upsert_user_oauth_token
 
 client = TestClient(app)
 
@@ -66,6 +67,34 @@ def test_list_github_repos_flags_already_registered(already_registered_repo, mon
     assert by_id[TEST_GITHUB_REPO_ID]["already_registered"] is True
     assert by_id[999_999_999]["already_registered"] is False
     assert by_id[999_999_999]["full_name"] == f"{TEST_OWNER}/new-repo"
+
+
+def test_list_github_repos_uses_the_requesting_users_own_token_when_stored(monkeypatch):
+    """The actual point of the fix: the picker shows what *this* user can
+    see on GitHub, not just whatever the deployment's shared PAT can see —
+    a different token identity returns a different repo list here to
+    prove which one actually got used."""
+    session = SessionLocal()
+    upsert_user_oauth_token(session, github_user_id=1, login="maintainer", oauth_token="maintainers-own-token")
+    session.close()
+
+    async def fake_list_user_repos(self, max_pages=5):
+        if self.token == "maintainers-own-token":
+            return [{"id": 42, "owner": {"login": "maintainer"}, "name": "private-thing", "full_name": "maintainer/private-thing", "private": True}]
+        return [{"id": 43, "owner": {"login": "pat-owner"}, "name": "pat-visible-thing", "full_name": "pat-owner/pat-visible-thing", "private": False}]
+
+    monkeypatch.setattr("app.core.github_client.GithubClient.list_user_repos", fake_list_user_repos)
+
+    response = client.get("/api/github/repos", headers=_auth_headers())
+
+    assert response.status_code == 200
+    full_names = {r["full_name"] for r in response.json()}
+    assert full_names == {"maintainer/private-thing"}
+
+    cleanup = SessionLocal()
+    cleanup.execute(delete(User).where(User.github_user_id == 1))
+    cleanup.commit()
+    cleanup.close()
 
 
 # --- POST /api/repositories -------------------------------------------------

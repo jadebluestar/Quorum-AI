@@ -87,6 +87,11 @@ function DebateTranscript({ conflict, findingA, findingB }: { conflict: Conflict
               ? "Escalated to human review — confidence too low for an automatic verdict."
               : `Winner: ${conflict.winning_agent ?? "no clear winner"} (confidence ${Math.round(conflict.confidence * 100)}%)`}
         </p>
+        {conflict.human_override_choice && (
+          <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+            {suggestionOutcomeMessage(winningFindingStatuses(conflict, findingA, findingB))}
+          </p>
+        )}
         {(conflict.human_override_patch ?? conflict.combined_suggestion) && (
           <div className="mt-3">
             <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--text-muted)" }}>
@@ -103,6 +108,24 @@ function DebateTranscript({ conflict, findingA, findingB }: { conflict: Conflict
       </div>
     </>
   );
+}
+
+/** The finding(s) a human override actually kept, mirroring
+ * app/agents/override_tasks.py's _winning_findings — used to surface
+ * whether the posted suggestion was actually applied, since
+ * Finding.status ("resolved"/"outdated"/still "active") previously had
+ * no UI representation anywhere despite the backend fully tracking it. */
+function winningFindingStatuses(conflict: Conflict, findingA: Finding, findingB: Finding): string[] {
+  if (conflict.human_override_choice === "left") return [findingA.status];
+  if (conflict.human_override_choice === "right") return [findingB.status];
+  if (conflict.human_override_choice === "merged") return [findingA.status, findingB.status];
+  return [];
+}
+
+function suggestionOutcomeMessage(statuses: string[]): string {
+  if (statuses.includes("resolved")) return "✅ The suggestion was applied on GitHub, and the thread auto-resolved.";
+  if (statuses.includes("outdated")) return "⚠️ The GitHub thread went outdated before the suggestion was applied.";
+  return "⏳ Waiting to see whether the suggestion gets applied on GitHub.";
 }
 
 function DebateBubble({
