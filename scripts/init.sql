@@ -47,6 +47,10 @@ CREATE TABLE review_jobs (
     -- closed. See app/services/dashboard.py's merge-time comparison.
     pr_opened_at       TIMESTAMPTZ,
     pr_merged_at       TIMESTAMPTZ,
+    -- PR history (post-launch): a user-initiated soft-delete ("hide this
+    -- PR's review from history") — not a hard delete, stays reversible.
+    -- See app/services/dashboard.py's list_repository_pr_history.
+    is_hidden          BOOLEAN NOT NULL DEFAULT FALSE,
     -- GitHub redelivers webhooks on timeout/failure; this constraint lets an
     -- upsert make redelivery a no-op instead of double-queuing a review.
     UNIQUE (repository_id, head_sha)

@@ -123,6 +123,10 @@ function RepositoryRow({ repo }: { repo: RepositorySummary }) {
         <AcceptanceBadge rate={repo.acceptance_rate} />
       </td>
       <td className="px-4 py-2.5 text-right text-xs">
+        <Link to={`/repos/${repo.id}/history`} style={{ color: "var(--seq-500)" }}>
+          History
+        </Link>
+        <span style={{ color: "var(--border)" }}> · </span>
         <Link to={`/repos/${repo.id}/analytics`} style={{ color: "var(--seq-500)" }}>
           Analytics
         </Link>

@@ -68,6 +68,14 @@ class ReviewJob(Base):
     # these same two columns for why pr_opened_at isn't just created_at.
     pr_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)
     pr_merged_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # PR history (post-launch): a user-initiated soft-delete — "hide this
+    # PR's review from history" — not a hard delete, so it stays reversible
+    # and nothing downstream that references a Finding/ConflictVerdict by
+    # id ever dangles. Excluded from list_repository_summaries' "last
+    # review" and the PR history list (app/services/dashboard.py); a
+    # direct link to /reviews/{id} still works regardless — hiding only
+    # affects listings, not direct access.
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Finding(Base):

@@ -17,6 +17,17 @@ export interface RepositorySummary {
   acceptance_rate: number | null;
 }
 
+export interface PRHistoryEntry {
+  review_job_id: string;
+  pr_number: number;
+  pr_title: string | null;
+  status: string;
+  completed_at: string | null;
+  pr_merged_at: string | null;
+  finding_count: number;
+  is_hidden: boolean;
+}
+
 export interface GithubRepoOption {
   github_repo_id: number;
   owner: string;

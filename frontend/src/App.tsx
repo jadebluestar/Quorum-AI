@@ -8,6 +8,7 @@ import { Analytics } from "./pages/Analytics";
 import { Login } from "./pages/Login";
 import { LoginCallback } from "./pages/LoginCallback";
 import { Preferences } from "./pages/Preferences";
+import { PRHistory } from "./pages/PRHistory";
 import { PRReviewDetail } from "./pages/PRReviewDetail";
 import { RepositoryOverview } from "./pages/RepositoryOverview";
 
@@ -35,6 +36,14 @@ export function App() {
                 element={
                   <RequireAuth>
                     <PRReviewDetail />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/repos/:repositoryId/history"
+                element={
+                  <RequireAuth>
+                    <PRHistory />
                   </RequireAuth>
                 }
               />

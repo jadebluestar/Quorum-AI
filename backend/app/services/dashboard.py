@@ -61,7 +61,7 @@ def list_repository_summaries(session: Session) -> list[dict]:
     for repository in repositories:
         last_review = (
             session.query(ReviewJob)
-            .filter(ReviewJob.repository_id == repository.id)
+            .filter(ReviewJob.repository_id == repository.id, ReviewJob.is_hidden.is_(False))
             .order_by(ReviewJob.created_at.desc())
             .first()
         )
@@ -91,6 +91,62 @@ def list_repository_summaries(session: Session) -> list[dict]:
             }
         )
     return summaries
+
+
+def list_repository_pr_history(session: Session, repository_id: uuid.UUID) -> list[dict]:
+    """Every distinct PR ever reviewed for this repo — not just the single
+    most recent one across the whole repo, which is all
+    list_repository_summaries' "last_review" shows. One row per PR
+    number, representing its *latest* push (same "one canonical row per
+    PR" convention as _conflict_table/_merge_time_over_time — a PR pushed
+    to 3 times doesn't produce 3 rows here). Includes hidden rows
+    (is_hidden=True) so the frontend can offer an "unhide" affordance;
+    the caller decides what to do with that flag rather than this
+    function silently dropping them.
+    """
+    latest_job_per_pr = (
+        session.query(ReviewJob.pr_number, func.max(ReviewJob.created_at).label("latest_created_at"))
+        .filter(ReviewJob.repository_id == repository_id)
+        .group_by(ReviewJob.pr_number)
+        .subquery()
+    )
+    jobs = (
+        session.query(ReviewJob)
+        .join(
+            latest_job_per_pr,
+            (ReviewJob.pr_number == latest_job_per_pr.c.pr_number)
+            & (ReviewJob.created_at == latest_job_per_pr.c.latest_created_at),
+        )
+        .filter(ReviewJob.repository_id == repository_id)
+        .order_by(ReviewJob.created_at.desc())
+        .all()
+    )
+
+    history = []
+    for job in jobs:
+        finding_count = (
+            session.query(func.count(Finding.id))
+            .filter(Finding.review_job_id == job.id, Finding.status == "active")
+            .scalar()
+        )
+        history.append(
+            {
+                "review_job_id": str(job.id),
+                "pr_number": job.pr_number,
+                "pr_title": job.pr_title,
+                "status": job.status,
+                "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+                "pr_merged_at": job.pr_merged_at.isoformat() if job.pr_merged_at else None,
+                "finding_count": finding_count,
+                "is_hidden": job.is_hidden,
+            }
+        )
+    return history
+
+
+def set_review_job_hidden(session: Session, review_job: ReviewJob, hidden: bool) -> None:
+    review_job.is_hidden = hidden
+    session.commit()
 
 
 def _serialize_finding(finding: Finding) -> dict:

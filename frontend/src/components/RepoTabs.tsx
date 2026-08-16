@@ -6,6 +6,7 @@ export function RepoTabs({ repositoryId, fullName }: { repositoryId: string; ful
   const location = useLocation();
 
   const tabs = [
+    { label: "History", to: `/repos/${repositoryId}/history`, title: "Every PR ever reviewed for this repo, not just the latest" },
     { label: "Analytics", to: `/repos/${repositoryId}/analytics`, title: "Trends across every review of this repo" },
     { label: "Preferences", to: `/repos/${repositoryId}/preferences`, title: "Tune which categories/severities Quorum AI surfaces" },
   ];

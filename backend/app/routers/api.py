@@ -10,7 +10,13 @@ from app.models.db import get_session
 from app.models.models import ConflictVerdict, Repository, ReviewJob
 from app.services.access_control import user_can_access_repository
 from app.services.conflict_override import ConflictOverrideError, apply_human_override
-from app.services.dashboard import get_repository_analytics, get_review_detail, list_repository_summaries
+from app.services.dashboard import (
+    get_repository_analytics,
+    get_review_detail,
+    list_repository_pr_history,
+    list_repository_summaries,
+    set_review_job_hidden,
+)
 from app.services.preferences import (
     InvalidPreferencesError,
     get_repository_preferences,
@@ -168,6 +174,49 @@ async def get_analytics(
     if analytics is None:
         raise HTTPException(status_code=404, detail="Repository not found")
     return analytics
+
+
+@router.get("/repositories/{repository_id}/reviews")
+async def get_repository_pr_history(
+    repository_id: str,
+    repository: Repository = Depends(require_repository_access),
+    session=Depends(get_session),
+):
+    """Every distinct PR ever reviewed for this repo (one row per PR
+    number, latest push wins), unlike the Overview page's "last review"
+    which only ever shows the single most recent one across the whole
+    repo — see app/services/dashboard.py's list_repository_pr_history.
+    """
+    return list_repository_pr_history(session, repository.id)
+
+
+class ReviewVisibilityUpdate(BaseModel):
+    hidden: bool
+
+
+@router.put("/repositories/{repository_id}/reviews/{review_job_id}/visibility")
+async def put_review_visibility(
+    repository_id: str,
+    review_job_id: str,
+    body: ReviewVisibilityUpdate,
+    repository: Repository = Depends(require_repository_access),
+    session=Depends(get_session),
+):
+    """Hide/unhide a PR's review from history (post-launch) — a soft
+    delete: sets ReviewJob.is_hidden, never removes rows. Reversible by
+    calling this again with hidden=False.
+    """
+    try:
+        review_job_uuid = uuid.UUID(review_job_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Review job not found")
+
+    review_job = session.get(ReviewJob, review_job_uuid)
+    if review_job is None or review_job.repository_id != repository.id:
+        raise HTTPException(status_code=404, detail="Review job not found")
+
+    set_review_job_hidden(session, review_job, body.hidden)
+    return {"review_job_id": str(review_job.id), "is_hidden": review_job.is_hidden}
 
 
 @router.get("/repositories/{repository_id}/preferences")
