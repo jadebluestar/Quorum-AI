@@ -61,6 +61,13 @@ async def github_webhook(
     if not verify_github_signature(raw_body, x_hub_signature_256, settings.github_webhook_secret):
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
+    # GitHub sends a "ping" when a webhook is first created or updated.
+    # It may not contain a JSON request body, so acknowledge it before
+    # attempting to decode the payload.
+    if x_github_event == "ping":
+        logger.info("github_webhook_ping_received", delivery_id=x_github_delivery)
+        return {"status": "received", "event": "ping"}
+
     payload = await request.json()
     logger.info(
         "github_webhook_received",

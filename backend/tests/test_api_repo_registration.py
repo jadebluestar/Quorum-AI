@@ -134,6 +134,7 @@ def _stub_backfill_dispatch(monkeypatch):
     this file just needs it to be a no-op."""
     dispatcher = StubTaskDispatcher()
     monkeypatch.setattr("app.services.repo_registration.backfill_historical_merge_metrics", dispatcher)
+    monkeypatch.setattr("app.services.repo_registration.backfill_open_pull_requests", dispatcher)
     return dispatcher
 
 
@@ -215,12 +216,12 @@ def test_add_repository_is_idempotent_via_upsert(cleanup_new_repo, monkeypatch):
     session.close()
 
 
-def test_add_repository_dispatches_historical_merge_metrics_backfill(cleanup_new_repo, monkeypatch, _stub_backfill_dispatch):
+def test_add_repository_dispatches_historical_and_open_pr_backfills(cleanup_new_repo, monkeypatch, _stub_backfill_dispatch):
     monkeypatch.setattr(settings, "backend_url", "http://localhost:8000")
 
     response = client.post("/api/repositories", headers=_auth_headers(), json=NEW_REPO_BODY)
 
     assert response.status_code == 200
     repository_id = response.json()["repository"]["id"]
-    assert len(_stub_backfill_dispatch.calls) == 1
-    assert _stub_backfill_dispatch.calls[0]["args"] == [repository_id]
+    assert len(_stub_backfill_dispatch.calls) == 2
+    assert all(call["args"] == [repository_id] for call in _stub_backfill_dispatch.calls)

@@ -60,3 +60,21 @@ def test_webhook_rejects_missing_signature():
     )
 
     assert response.status_code == 401
+
+
+def test_webhook_accepts_signed_ping_without_json_body():
+    body = b""
+    signature = _sign(body, settings.github_webhook_secret)
+
+    response = client.post(
+        "/webhook/github",
+        content=body,
+        headers={
+            "X-Hub-Signature-256": signature,
+            "X-GitHub-Event": "ping",
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["event"] == "ping"

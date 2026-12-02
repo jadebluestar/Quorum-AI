@@ -20,7 +20,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.agents.backfill_tasks import backfill_historical_merge_metrics
+from app.agents.backfill_tasks import backfill_historical_merge_metrics, backfill_open_pull_requests
 from app.core.config import settings
 from app.core.github_client import GithubClient
 from app.models.models import Repository
@@ -112,9 +112,11 @@ async def register_repository(
     # pre-Quorum baseline instead of a 90-day one.
     try:
         backfill_historical_merge_metrics.apply_async(args=[str(repository.id)])
+        backfill_open_pull_requests.apply_async(args=[str(repository.id)])
     except Exception:
         logger.warning(
-            "failed to dispatch historical merge-metrics backfill", exc_info=True, extra={"full_name": full_name}
+            "failed to dispatch repository backfills",
+            exc_info=True,
         )
 
     return {
